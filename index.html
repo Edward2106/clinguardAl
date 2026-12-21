@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClinGuard AI — Trợ lý ghi bệnh án và cảnh báo an toàn kê đơn</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- MÀN HÌNH 1: ĐĂNG NHẬP (#login) -->
+  <section id="login-screen" class="login-wrapper">
+    <!-- Cột trái: Kiến trúc Offline & Quy trình 3 bước chuẩn Bộ Y tế -->
+    <div class="login-left-panel">
+      <div class="brand-lockup">
+        <div class="brand-icon-box" aria-hidden="true">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">ClinGuard AI</div>
+          <div class="brand-subtitle">Trợ lý lâm sàng</div>
+        </div>
+      </div>
+
+      <div class="login-hero-copy">
+        <h1>Lắng nghe – Chuẩn hóa –<br /><span>Bảo vệ.</span></h1>
+        <p>
+          Hệ thống trợ lý ghi bệnh án và kiểm soát an toàn kê đơn vận hành 100% trên hạ tầng LAN nội bộ bệnh viện (Zero-Data-Egress), chuẩn hóa theo 29 Mẫu bệnh án Bộ Y tế và rà soát dược lý xác định 3 cấp độ.
+        </p>
+      </div>
+
+      <div class="workflow-preview-card">
+        <div class="workflow-preview-title">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+          Quy trình khám bệnh
+        </div>
+        <div class="workflow-steps-list">
+          <div class="workflow-step-row">
+            <div class="workflow-step-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" x2="12" y1="19" y2="22"></line>
+              </svg>
+            </div>
+            <div class="workflow-step-text">
+              <strong>1. Ghi nhận hội thoại cục bộ (Local ASR)</strong>
+              <span>Mô hình PhoWhisper nội bộ tách lời bác sĩ – bệnh nhân, tự hủy tệp âm thanh sau khi ký</span>
+            </div>
+          </div>
+
+          <div class="workflow-step-row">
+            <div class="workflow-step-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <path d="m9 15 2 2 4-4"></path>
+              </svg>
+            </div>
+            <div class="workflow-step-text">
+              <strong>2. Chuẩn hóa 29 mẫu bệnh án Bộ Y tế</strong>
+              <span>Trích dẫn đoạn âm thanh 5 giây cho từng mục, không tự suy diễn khám lâm sàng</span>
+            </div>
+          </div>
+
+          <div class="workflow-step-row">
+            <div class="workflow-step-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+            </div>
+            <div class="workflow-step-text">
+              <strong>3. Lá chắn an toàn kê đơn 3 cấp độ</strong>
+              <span>Tính liều xác định theo cân nặng & eGFR, lưu nhật ký kiểm toán bất biến khi ghi đè</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cột phải: Form Đăng nhập -->
+    <div class="login-right-panel">
+      <div class="login-form-box">
+        <div class="login-form-header">
+          <h2>Đăng nhập</h2>
+          <p>Xác thực định danh bác sĩ trên máy chủ nội bộ của cơ sở khám chữa bệnh.</p>
+        </div>
+
+        <form id="login-form" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="login-email">Email công việc</label>
+            <input
+              type="email"
+              id="login-email"
+              class="input-control"
+              value="minhanh.cki@clinguard.local"
+              placeholder="tenbacsi@benhvien.local"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <div class="form-label-row">
+              <label class="form-label" for="login-password" style="margin-bottom:0;">Mật khẩu</label>
+              <a href="#forgot" id="forgot-password-link" style="font-size:12.5px;font-weight:600;">Quên mật khẩu?</a>
+            </div>
+            <div class="input-with-action">
+              <input
+                type="password"
+                id="login-password"
+                class="input-control"
+                value="ClinGuard@2026"
+                placeholder="Nhập mật khẩu nội bộ"
+                required
+              />
+              <button
+                type="button"
+                id="toggle-password-btn"
+                class="input-action-btn"
+                title="Ẩn/Hiện mật khẩu"
+                aria-label="Ẩn hoặc hiện mật khẩu"
+              >
+                <span id="toggle-password-icon"></span>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg btn-full" style="margin-top:8px;">
+            <span>Đăng nhập</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </form>
+
+        <div class="login-meta-note">
+          <span class="offline-dot" style="margin-top:0;"></span>
+          <span>Chế độ Offline · LAN nội bộ · Zero-Data-Egress (Không gửi dữ liệu ra Internet)</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BỐ CỤC CHUNG APP SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Sidebar Trái 240px -->
+    <aside class="sidebar" aria-label="Điều hướng chính">
+      <div class="sidebar-header">
+        <div class="brand-lockup" style="cursor:pointer;" id="sidebar-logo-btn">
+          <div class="brand-icon-box">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <path d="m9 12 2 2 4-4"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">ClinGuard AI</div>
+            <div class="brand-subtitle">Trợ lý lâm sàng</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hộp chọn cơ sở / khoa phòng -->
+      <div class="facility-selector-wrap">
+        <button type="button" class="facility-box" id="facility-toggle-btn">
+          <div>
+            <span class="facility-name" id="sidebar-facility-name">Cơ sở y tế demo</span>
+            <span class="facility-dept">
+              <span id="sidebar-dept-name">Khoa Khám bệnh</span>
+              <span aria-hidden="true">▾</span>
+            </span>
+          </div>
+        </button>
+        <div id="facility-dropdown" class="facility-dropdown hidden"></div>
+      </div>
+
+      <!-- Badge trạng thái hệ thống Offline -->
+      <div class="offline-status-pill" title="Toàn bộ mô hình ASR, RAG và Lá chắn an toàn chạy trên máy chủ nội bộ bệnh viện">
+        <span class="offline-dot"></span>
+        <span>Chế độ Offline (LAN nội bộ · Zero-Data-Egress)</span>
+      </div>
+
+      <div class="sidebar-section-label">KHÔNG GIAN LÀM VIỆC</div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <button type="button" class="nav-item active" data-nav="dashboard">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="home"></span>
+            <span>Tổng quan</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="session">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="mic"></span>
+            <span>Phiên khám</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="patients">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="users"></span>
+            <span>Bệnh nhân</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="records">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="fileText"></span>
+            <span>Bệnh án</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="prescriptions">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="clipboardList"></span>
+            <span>Đơn thuốc</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item" data-nav="audit-log">
+          <span class="nav-item-left">
+            <span class="nav-icon" data-icon="shieldAudit"></span>
+            <span>Nhật ký kiểm toán</span>
+          </span>
+          <span class="nav-count-badge" id="sidebar-audit-count">4</span>
+        </button>
+      </nav>
+
+      <!-- Footer Sidebar -->
+      <div class="sidebar-footer">
+        <div class="doctor-profile">
+          <div class="avatar-circle" id="sidebar-doc-initials">MA</div>
+          <div class="doctor-info">
+            <div class="doctor-name" id="sidebar-doc-name">CKI. Minh Anh</div>
+            <div class="doctor-role" id="sidebar-doc-role">Bác sĩ</div>
+          </div>
+        </div>
+        <button type="button" class="settings-btn" id="sidebar-settings-btn" title="Thông tin chứng thư số & cài đặt phiên">
+          <span data-icon="settings"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Vùng nội dung chính -->
+    <main id="main-content" class="main-content">
+      <div id="view-root" class="view-container"></div>
+    </main>
+
+    <!-- Thanh điều hướng cố định cho 3 bước Phiên khám -->
+    <footer id="session-sticky-footer" class="session-sticky-footer hidden"></footer>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="hidden"></div>
+
+  <!-- Slide-over Drawer Container -->
+  <div id="drawer-root" class="hidden"></div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
