@@ -1055,5 +1055,138 @@ window.CLINGUARD_DATA = {
       reason: 'Bệnh nhân đã dung nạp tốt liều tối đa 1.000 mg/ngày (eGFR 44 mL/phút nằm trong ngưỡng cho phép 30–45 mL/phút khi theo dõi sát).',
       hash: 'sha256:5d08b7a3...11fe49c0'
     }
+  ],
+
+  // Danh mục biểu mẫu bệnh án điện tử cho luồng Phiên khám mới
+  sessionFormTemplates: [
+    { id: 'BA_01_NOI_KHOA', label: 'Bệnh án Nội khoa', specialtyName: 'Nội khoa' },
+    { id: 'BA_02_NHI_KHOA', label: 'Bệnh án Nhi khoa', specialtyName: 'Nhi khoa' },
+    { id: 'BA_05_TAI_MUI_HONG', label: 'Bệnh án Tai Mũi Họng', specialtyName: 'Tai Mũi Họng' },
+    { id: 'BA_10_NGOAI_KHOA', label: 'Bệnh án Ngoại khoa', specialtyName: 'Ngoại khoa' },
+    { id: 'BA_12_SAN_KHOA', label: 'Bệnh án Sản khoa', specialtyName: 'Sản khoa' }
+  ],
+
+  // 3 Kịch bản hội thoại mẫu cho Bước 1 -> Bước 2 -> Bước 3
+  sessionScenarios: [
+    {
+      id: 'sc-htn',
+      title: 'Nội khoa · Đau đầu – tăng huyết áp',
+      subtitle: 'Nam 54 tuổi, đau đầu vùng chẩm, đang dùng Losartan 50mg mỗi sáng',
+      templateId: 'BA_01_NOI_KHOA',
+      demographics: {
+        age: '54',
+        gender: 'Nam (M)',
+        weight: '68',
+        creatinine: '1,1'
+      },
+      lyDoVaoVien: 'Đau đầu vùng chẩm kèm choáng nhẹ buổi sáng',
+      quaTrinhBenhLy: 'Khởi phát 3 ngày nay, đau âm ỉ vùng gáy, đo huyết áp tại nhà 155/95 mmHg.',
+      historyCards: {
+        personalFamily: [
+          { text: 'Tăng huyết áp nguyên phát 4 năm', utt: 'UTT_02' }
+        ],
+        allergy: [],
+        currentMeds: [
+          { text: 'Losartan 50mg mỗi sáng', utt: 'UTT_05' }
+        ],
+        physicalExam: [
+          { text: 'Huyết áp 150/92 mmHg, tim đều rõ, phổi không ran', utt: 'UTT_06' }
+        ]
+      },
+      icdInput: 'I10',
+      specialtyFields: {
+        eatSleep: { text: 'Ăn bình thường, ngủ kém do đau đầu', utt: 'UTT_03' },
+        chronicMgmt: { text: 'Uống Losartan 50mg mỗi sáng', utt: 'UTT_05' }
+      },
+      rxItems: [
+        {
+          brandName: 'Ibuprofen 400mg',
+          activeIngredient: 'Ibuprofen',
+          dailyDoseMg: 800,
+          timesPerDay: 2
+        }
+      ]
+    },
+    {
+      id: 'sc-peds',
+      title: 'Nhi khoa · Sốt, ho có đờm',
+      subtitle: 'Nữ 8 tuổi (25 kg), sốt 38,5°C kèm ho đờm trắng ngày thứ 3',
+      templateId: 'BA_02_NHI_KHOA',
+      demographics: {
+        age: '8',
+        gender: 'Nữ (F)',
+        weight: '25',
+        creatinine: '0,6'
+      },
+      lyDoVaoVien: 'Sốt kèm ho có đờm ngày thứ 3',
+      quaTrinhBenhLy: 'Trẻ sốt từng cơn 38,5°C, ho khạc đờm trắng loãng, không khó thở.',
+      historyCards: {
+        personalFamily: [
+          { text: 'Tiêm chủng đầy đủ theo chương trình mở rộng', utt: 'UTT_02' }
+        ],
+        allergy: [],
+        currentMeds: [
+          { text: 'Siro thảo dược giảm ho tại nhà', utt: 'UTT_04' }
+        ],
+        physicalExam: [
+          { text: 'Phổi thông khí đều hai bên, ít ran ẩm nhỏ hạt rải rác', utt: 'UTT_06' }
+        ]
+      },
+      icdInput: 'J20.9',
+      specialtyFields: {
+        eatSleep: { text: 'Uống nước tốt, đêm ngủ hơi quấy khi ho', utt: 'UTT_03' },
+        chronicMgmt: { text: 'Không có bệnh lý mạn tính', utt: 'UTT_05' }
+      },
+      rxItems: [
+        {
+          brandName: 'Paracetamol 250mg',
+          activeIngredient: 'Paracetamol',
+          dailyDoseMg: 750,
+          timesPerDay: 3
+        }
+      ]
+    },
+    {
+      id: 'sc-penicillin-renal',
+      title: 'Nội khoa · Dị ứng penicillin + suy thận',
+      subtitle: 'Nam 60 tuổi (60 kg), Creatinin 2,5 mg/dL, dị ứng Penicillin, đang dùng Warfarin 5mg',
+      templateId: 'BA_01_NOI_KHOA',
+      demographics: {
+        age: '60',
+        gender: 'Nam (M)',
+        weight: '60',
+        creatinine: '2,5'
+      },
+      lyDoVaoVien: null,
+      quaTrinhBenhLy: null,
+      historyCards: {
+        personalFamily: [
+          { text: 'Dị ứng penicillin (nổi mề đay)', utt: 'UTT_04' },
+          { text: 'Bị sốt nhẹ về chiều', utt: 'UTT_09' }
+        ],
+        allergy: [
+          { text: 'Penicillin', utt: 'UTT_04' }
+        ],
+        currentMeds: [
+          { text: 'Warfarin 5mg mỗi ngày', utt: 'UTT_07' }
+        ],
+        physicalExam: [
+          { text: 'Khám phổi nghe có ran ẩm đáy phổi phải', utt: 'UTT_08' }
+        ]
+      },
+      icdInput: 'J20.9',
+      specialtyFields: {
+        eatSleep: { text: 'Ăn ngủ bình thường', utt: 'UTT_11' },
+        chronicMgmt: { text: 'Uống Warfarin 5mg mỗi ngày', utt: 'UTT_07' }
+      },
+      rxItems: [
+        {
+          brandName: 'Paracetamol 500mg',
+          activeIngredient: 'Paracetamol',
+          dailyDoseMg: 500,
+          timesPerDay: 2
+        }
+      ]
+    }
   ]
 };

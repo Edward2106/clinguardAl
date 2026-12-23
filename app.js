@@ -48,56 +48,40 @@
 
     // Phiên khám lâm sàng (#session-step-1, 2, 3)
     session: {
-      patientId: 'BN-001',
-      ticketLabel: 'Ngoại tuyến',
-      status: 'Đang khám',
-      selectedTemplateCode: 'Mẫu 05/BV', // Mặc định Mẫu 05/BV - Bệnh án Tai Mũi Họng
-      consentGiven: true,
+      patientId: '', // Mặc định chưa chọn bệnh nhân ("Chưa chọn bệnh nhân")
+      scenarioId: 'sc-penicillin-renal',
+      templateId: 'BA_01_NOI_KHOA',
       isRecording: false,
       elapsedSeconds: 0,
       timerId: null,
-      visibleTranscript: [],
-      quickChiefComplaint: 'Ho, đau họng cấp 2 ngày',
-      quickOnset: 'Cách đây 2 ngày',
-      doctorNotes: 'Chưa ghi nhận sốt cao, cần khám kỹ thành sau họng và hai hốc amidan. Tuyệt đối lưu ý dị ứng Penicillin.',
+      uploadedWavName: '',
+      step1Completed: false,
+      step2Completed: false,
 
-      // Bước 2: Phát đoạn bằng chứng âm thanh 5 giây & Cấu trúc Bệnh án Bộ Y tế (I -> V)
-      isPlayingAudio: false,
-      audioPlaySec: 15,
-      audioSnippetEndSec: null,
-      audioSnippetLabel: '',
-      audioTimerId: null,
-      highlightedTranscriptId: 'TR-2',
-      playingTranscriptId: null,
-      recordVerified: false,
-      editingSectionKey: null,
-      mohRecord: {
-        lyDoKham: 'Ho, đau họng từ hai ngày trước',
-        quaTrinhBenhLy: 'Khởi phát cách 2 ngày, ho khan, rát họng, chưa rõ sốt.',
-        tienSu: 'Dị ứng nhóm Penicillin (từ hồ sơ cũ)',
-        khamLamSang: '', // Để trống mặc định — AI tuyệt đối không tự suy diễn khám thực thể
-        chanDoanIcd: 'J02.9 - Viêm họng cấp'
+      // Bước 2: Mục I -> V
+      demographics: {
+        age: '60',
+        gender: 'Nam (M)',
+        weight: '60',
+        creatinine: '2,5'
+      },
+      lyDoVaoVien: null,
+      quaTrinhBenhLy: null,
+      historyCards: {
+        personalFamily: [],
+        allergy: [],
+        currentMeds: [],
+        physicalExam: []
+      },
+      icdInput: 'J20.9',
+      specialtyFields: {
+        eatSleep: { text: 'Ăn ngủ bình thường', utt: 'UTT_11' },
+        chronicMgmt: { text: 'Uống Warfarin 5mg mỗi ngày', utt: 'UTT_07' }
       },
 
-      // Bước 3: Kê đơn & Lá chắn an toàn xác định 3 cấp độ
-      drugs: [
-        {
-          uid: 1,
-          name: 'Amoxicillin',
-          strength: '500 mg',
-          strengthMg: 500,
-          doseUnitCount: 1,
-          route: 'Uống',
-          freqNum: 3,
-          daysNum: 5,
-          quantity: '15 viên',
-          instruction: 'Uống cùng hoặc ngay sau bữa ăn với nhiều nước để giảm kích ứng tiêu hóa'
-        }
-      ],
-      shieldChecked: false,
-      tier3OverrideReason: '',
-      tier2OverrideReason: '',
-      tier2AutoAdjusted: false,
+      // Bước 3: Đơn thuốc & xử lý cảnh báo
+      rxItems: [],
+      resolvedAlerts: {},
       prescriptionConfirmed: false
     },
 
@@ -235,17 +219,22 @@
   }
 
   function appendImmutableAuditLog({ alertLevel, levelBadge, alertType, action, actionBadge, reason }) {
-    const p = getPatientById(state.session.patientId);
+    const hasPatient = Boolean(state.session.patientId);
+    const p = hasPatient ? getPatientById(state.session.patientId) : null;
+    const patientDisplay = p
+      ? `${p.name} (${p.id})`
+      : `Bệnh nhân phiên khám (${state.session.demographics.age}t · ${state.session.demographics.gender.split(' ')[0]})`;
+    const patientSeedId = p ? p.id : 'PK-MOI';
     const ts = getNowTimestampVN();
     const nextNum = 901 + DATA.auditLogs.length;
     const id = `AUD-${String(nextNum).padStart(4, '0')}`;
-    const seed = `${id}|${ts}|${DATA.doctor.digitalCertSerial}|${p.id}|${alertType}|${action}|${reason}`;
+    const seed = `${id}|${ts}|${DATA.doctor.digitalCertSerial}|${patientSeedId}|${alertType}|${action}|${reason}`;
 
     const entry = {
       id,
       timestamp: ts,
       doctor: DATA.doctor.name,
-      patient: `${p.name} (${p.id})`,
+      patient: patientDisplay,
       alertLevel,
       levelBadge,
       alertType,
@@ -294,82 +283,94 @@
     state.session.audioSnippetLabel = '';
   }
 
-  // Nạp bệnh nhân vào Phiên khám
-  function loadPatientIntoSession(patientId, options = {}) {
+  // Nạp kịch bản mẫu vào Phiên khám (Bước 1 -> 2 -> 3)
+  let uidCounter = 100;
+  function nextUid() {
+    uidCounter += 1;
+    return uidCounter;
+  }
+
+  function cloneHistoryList(arr) {
+    return (arr || []).map((item) => ({
+      uid: nextUid(),
+      text: item.text,
+      utt: item.utt || null
+    }));
+  }
+
+  function loadScenarioIntoSession(scenarioId, keepPatient = false) {
     stopAllTimers();
-    const patient = getPatientById(patientId);
-    const isNguyenAn = patient.id === 'BN-001';
+    const sc =
+      (DATA.sessionScenarios || []).find((s) => s.id === scenarioId) ||
+      DATA.sessionScenarios[DATA.sessionScenarios.length - 1];
 
-    state.session.patientId = patient.id;
-    state.session.ticketLabel = options.ticketLabel || (isNguyenAn ? 'Ngoại tuyến' : patient.ticketMode || 'LK-013');
-    state.session.status = 'Đang khám';
-    state.session.consentGiven = true;
-    state.session.elapsedSeconds = options.prefillTranscript ? 42 : 0;
-    state.session.visibleTranscript = options.prefillTranscript ? [...DATA.liveTranscriptTemplate] : [];
-
-    if (isNguyenAn) {
-      state.session.selectedTemplateCode = 'Mẫu 05/BV';
-      state.session.quickChiefComplaint = 'Ho, đau họng cấp 2 ngày';
-      state.session.quickOnset = 'Cách đây 2 ngày';
-      state.session.doctorNotes = 'Chưa ghi nhận sốt cao, cần khám thực thể thành sau họng và hai hốc amidan. Lưu ý tiền sử dị ứng Penicillin.';
-      state.session.mohRecord = {
-        lyDoKham: 'Ho, đau họng từ hai ngày trước',
-        quaTrinhBenhLy: 'Khởi phát cách 2 ngày, ho khan, rát họng, chưa rõ sốt.',
-        tienSu: 'Dị ứng nhóm Penicillin (từ hồ sơ cũ)',
-        khamLamSang: '', // Để trống để bác sĩ tự điền — AI không tự suy diễn
-        chanDoanIcd: 'J02.9 - Viêm họng cấp'
-      };
-      state.session.drugs = [
-        {
-          uid: Date.now(),
-          name: 'Amoxicillin',
-          strength: '500 mg',
-          strengthMg: 500,
-          doseUnitCount: 1,
-          route: 'Uống',
-          freqNum: 3,
-          daysNum: 5,
-          quantity: '15 viên',
-          instruction: 'Uống cùng hoặc ngay sau bữa ăn với nhiều nước để giảm kích ứng tiêu hóa'
-        }
-      ];
-    } else {
-      state.session.selectedTemplateCode = patient.age < 16 ? 'Mẫu 02/BV' : 'Mẫu 01/BV';
-      state.session.quickChiefComplaint = patient.lastVisitSummary?.diagnosis || 'Khám chuyên khoa theo lượt';
-      state.session.quickOnset = '1–2 ngày gần đây';
-      state.session.doctorNotes = `Đối chiếu chức năng thận (${patient.egfr}) và thuốc nền của bệnh nhân ${patient.name}.`;
-      state.session.mohRecord = {
-        lyDoKham: `Khám theo triệu chứng khởi phát mới của bệnh nhân ${patient.name}`,
-        quaTrinhBenhLy: patient.lastVisitSummary?.summary || 'Diễn tiến triệu chứng 2 ngày nay, bệnh nhân tỉnh táo.',
-        tienSu: patient.hasAllergy
-          ? `Dị ứng thuốc: ${patient.allergySummary} (từ hồ sơ cũ)`
-          : (patient.medicalHistory || []).join('; ') || 'Không ghi nhận dị ứng thuốc',
-        khamLamSang: '',
-        chanDoanIcd: patient.lastVisitSummary?.diagnosis || 'J02.9 - Viêm họng cấp'
-      };
-      state.session.drugs = [
-        {
-          uid: Date.now(),
-          name: 'Amoxicillin',
-          strength: '500 mg',
-          strengthMg: 500,
-          doseUnitCount: 1,
-          route: 'Uống',
-          freqNum: 3,
-          daysNum: 5,
-          quantity: '15 viên',
-          instruction: 'Uống cùng hoặc ngay sau bữa ăn để giảm kích ứng tiêu hóa'
-        }
-      ];
+    if (!keepPatient) {
+      state.session.patientId = '';
     }
+    state.session.scenarioId = sc.id;
+    state.session.templateId = sc.templateId || 'BA_01_NOI_KHOA';
+    state.session.elapsedSeconds = 0;
+    state.session.uploadedWavName = '';
+    state.session.step1Completed = false;
+    state.session.step2Completed = false;
 
-    state.session.recordVerified = false;
-    state.session.editingSectionKey = null;
-    state.session.shieldChecked = Boolean(options.autoCheckShield);
-    state.session.tier3OverrideReason = '';
-    state.session.tier2OverrideReason = '';
-    state.session.tier2AutoAdjusted = false;
+    state.session.demographics = {
+      age: sc.demographics.age,
+      gender: sc.demographics.gender,
+      weight: sc.demographics.weight,
+      creatinine: sc.demographics.creatinine
+    };
+
+    state.session.lyDoVaoVien = sc.lyDoVaoVien;
+    state.session.quaTrinhBenhLy = sc.quaTrinhBenhLy;
+
+    state.session.historyCards = {
+      personalFamily: cloneHistoryList(sc.historyCards.personalFamily),
+      allergy: cloneHistoryList(sc.historyCards.allergy),
+      currentMeds: cloneHistoryList(sc.historyCards.currentMeds),
+      physicalExam: cloneHistoryList(sc.historyCards.physicalExam)
+    };
+
+    state.session.icdInput = sc.icdInput || 'J20.9';
+    state.session.specialtyFields = {
+      eatSleep: {
+        text: sc.specialtyFields.eatSleep.text,
+        utt: sc.specialtyFields.eatSleep.utt
+      },
+      chronicMgmt: {
+        text: sc.specialtyFields.chronicMgmt.text,
+        utt: sc.specialtyFields.chronicMgmt.utt
+      }
+    };
+
+    state.session.rxItems = (sc.rxItems || []).map((rx) => ({
+      uid: nextUid(),
+      brandName: rx.brandName,
+      activeIngredient: rx.activeIngredient,
+      dailyDoseMg: rx.dailyDoseMg,
+      timesPerDay: rx.timesPerDay
+    }));
+
+    state.session.resolvedAlerts = {};
     state.session.prescriptionConfirmed = false;
+  }
+
+  // Tương thích ngược khi chuyển vào Phiên khám từ Tổng quan / Hàng đợi / Hồ sơ bệnh nhân / Đơn thuốc
+  function loadPatientIntoSession(patientId, options = {}) {
+    loadScenarioIntoSession('sc-penicillin-renal', false);
+    if (patientId) {
+      const p = DATA.patients.find((x) => x.id === patientId);
+      if (p) {
+        state.session.patientId = p.id;
+      }
+    }
+    if (options && options.prefillTranscript) {
+      state.session.step1Completed = true;
+    }
+    if (options && options.autoCheckShield) {
+      state.session.step1Completed = true;
+      state.session.step2Completed = true;
+    }
   }
 
   // =========================================================================
@@ -968,84 +969,116 @@
   }
 
   // =========================================================================
-  // THANH THÔNG TIN BỆNH NHÂN (CÓ eGFR) & STEPPER 3 BƯỚC
+  // LUỒNG PHIÊN KHÁM MỚI (HEADER CHUNG + BƯỚC 1, BƯỚC 2, BƯỚC 3)
   // =========================================================================
-  function renderSharedSessionHeader(activeStepNum) {
-    const p = getPatientById(state.session.patientId);
-    const tpl = getTemplateByCode(state.session.selectedTemplateCode);
+  function parseLocaleNumber(val, fallback = 0) {
+    if (val === null || val === undefined) return fallback;
+    const normalized = String(val).trim().replace(',', '.');
+    const num = parseFloat(normalized);
+    return Number.isFinite(num) && num > 0 ? num : fallback;
+  }
 
-    const steps = [
-      { num: 1, title: '1. Ghi nhận hội thoại', route: 'session-step-1' },
-      { num: 2, title: '2. Xác minh mẫu bệnh án Bộ Y tế', route: 'session-step-2' },
-      { num: 3, title: '3. Kê đơn & Lá chắn an toàn', route: 'session-step-3' }
+  // Công thức Cockcroft-Gault tính CrCl (mL/phút)
+  function computeCockcroftGaultCrCl() {
+    const age = parseLocaleNumber(state.session.demographics.age, 60);
+    const weight = parseLocaleNumber(state.session.demographics.weight, 60);
+    const scr = parseLocaleNumber(state.session.demographics.creatinine, 2.5);
+    const isFemale = String(state.session.demographics.gender || '').includes('Nữ');
+    if (scr <= 0 || age >= 140) return 0;
+    let crcl = ((140 - age) * weight) / (72 * scr);
+    if (isFemale) crcl *= 0.85;
+    return Math.max(0, crcl);
+  }
+
+  function renderUttWarningBox(uttCode) {
+    if (!uttCode) return '';
+    const upper = String(uttCode).toUpperCase();
+    const lower = String(uttCode).toLowerCase();
+    return `
+      <div class="pk-utt-warning-box">
+        <div class="pk-utt-warning-title">
+          ⚠ CHƯA KIỂM CHỨNG — KHÔNG TÌM THẤY NGUYÊN VĂN TRONG HỘI THOẠI (${escapeHtml(upper)})
+        </div>
+        <div class="pk-utt-warning-quote">"[${escapeHtml(lower)}]"</div>
+      </div>
+    `;
+  }
+
+  function renderSharedSessionHeader(activeStepNum) {
+    const selectedP = state.session.patientId
+      ? DATA.patients.find((x) => x.id === state.session.patientId)
+      : null;
+
+    const patientSubText = selectedP
+      ? `${selectedP.name} (${selectedP.id}) · ${selectedP.age} tuổi · ${selectedP.gender}`
+      : 'Chưa chọn bệnh nhân';
+
+    const stepDefs = [
+      {
+        num: 1,
+        title: 'Ghi nhận hội thoại',
+        route: 'session-step-1',
+        isDone: activeStepNum > 1 || state.session.step1Completed
+      },
+      {
+        num: 2,
+        title: 'Xác minh bệnh án',
+        route: 'session-step-2',
+        isDone: activeStepNum > 2 || state.session.step2Completed
+      },
+      {
+        num: 3,
+        title: 'Kê đơn & rà soát',
+        route: 'session-step-3',
+        isDone: state.session.prescriptionConfirmed
+      }
     ];
 
     return `
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-        <div class="breadcrumb" style="margin-bottom:0;">
-          <span class="bc-link" data-goto-route="queue">← Tiếp nhận lượt khám</span>
-          <span>/</span>
-          <span>Phiên khám · ${escapeHtml(tpl.name)}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          ${
-            p.id !== 'BN-001'
-              ? `<button type="button" class="btn btn-soft btn-sm" id="btn-switch-na">Chuyển về Nguyễn An (BN-001 · eGFR 92)</button>`
-              : `<button type="button" class="btn btn-ghost btn-sm" id="btn-switch-renal-demo" title="Thử kịch bản bệnh nhân suy giảm chức năng thận">Thử BN suy thận (Đỗ Hải Yến · eGFR 44)</button>`
-          }
-        </div>
-      </div>
-
-      <!-- Thanh thông tin bệnh nhân cố định -->
-      <div class="patient-context-bar">
-        <div class="pcb-identity">
-          <div class="avatar-circle avatar-lg">${escapeHtml(p.initials)}</div>
+      <!-- Thanh Header trắng chung -->
+      <div class="pk-header-card">
+        <div class="pk-header-left">
+          <div class="pk-badge-square">PK</div>
           <div>
-            <div class="pcb-name-row">
-              <span class="pcb-name">${escapeHtml(p.name)}</span>
-              <span class="code-pill">${escapeHtml(p.id)}</span>
-              ${p.hasAllergy ? `<span class="badge badge-red">Dị ứng: ${escapeHtml(p.allergySummary)}</span>` : ''}
+            <div class="pk-header-title">Phiên khám mới</div>
+            <div class="pk-header-patient-sub ${selectedP ? 'has-patient' : ''}" id="pk-patient-sublabel">
+              ${escapeHtml(patientSubText)}
             </div>
-            <div class="pcb-sub">${p.age} tuổi · ${escapeHtml(p.gender)} · Biểu mẫu: ${escapeHtml(tpl.code)} (${escapeHtml(tpl.shortSpecialty)})</div>
           </div>
         </div>
 
-        <div class="pcb-metrics">
-          <div class="pcb-metric">
-            <span class="pcb-metric-label">Cân nặng</span>
-            <span class="pcb-metric-val">${escapeHtml(p.weight)}</span>
-          </div>
-          <div class="pcb-metric">
-            <span class="pcb-metric-label">Chiều cao</span>
-            <span class="pcb-metric-val">${escapeHtml(p.height)}</span>
-          </div>
-          <div class="pcb-metric">
-            <span class="pcb-metric-label">Chức năng thận (eGFR)</span>
-            <span class="pcb-metric-val" style="color:${p.egfrNum < 60 ? 'var(--badge-yellow-text)' : 'var(--primary)'};">
-              ${escapeHtml(p.egfr)}
-            </span>
-          </div>
-          <div class="pcb-metric">
-            <span class="pcb-metric-label">Chế độ phiên</span>
-            <span class="pcb-metric-val">${escapeHtml(state.session.ticketLabel)}</span>
-          </div>
-          <div class="pcb-metric">
-            <span class="pcb-metric-label">Trạng thái</span>
-            <div>${renderBadge(state.session.status)}</div>
-          </div>
+        <div class="pk-header-right">
+          <select id="pk-header-patient-select" class="select-control pk-patient-select" aria-label="Chọn bệnh nhân">
+            <option value="" ${!selectedP ? 'selected' : ''}>Chọn bệnh nhân</option>
+            ${DATA.patients
+              .map(
+                (pt) => `
+              <option value="${escapeHtml(pt.id)}" ${selectedP && selectedP.id === pt.id ? 'selected' : ''}>
+                ${escapeHtml(pt.name)} (${escapeHtml(pt.id)})
+              </option>
+            `
+              )
+              .join('')}
+          </select>
+
+          <button type="button" class="btn btn-primary" id="pk-btn-new-patient">
+            ${ICONS.plus}
+            <span>Bệnh nhân mới</span>
+          </button>
         </div>
       </div>
 
-      <!-- Stepper 3 bước -->
-      <div class="session-stepper">
-        ${steps
+      <!-- Thanh Stepper 3 bước ngang nhau -->
+      <div class="pk-stepper">
+        ${stepDefs
           .map((st) => {
-            const cls = st.num === activeStepNum ? 'active' : st.num < activeStepNum ? 'completed' : '';
-            const numLabel = st.num < activeStepNum ? '✓' : st.num;
+            const isActive = st.num === activeStepNum;
+            const showCheck = !isActive && st.isDone;
+            const cardCls = isActive ? 'active' : showCheck ? 'done' : '';
             return `
-              <button type="button" class="step-tab ${cls}" data-step-route="${st.route}">
-                <span class="step-num">${numLabel}</span>
-                <span class="step-label">${escapeHtml(st.title)}</span>
+              <button type="button" class="pk-step-card ${cardCls}" data-step-route="${st.route}">
+                <span class="pk-step-circle">${showCheck ? '✓' : st.num}</span>
+                <span class="pk-step-title">${escapeHtml(st.title)}</span>
               </button>
             `;
           })
@@ -1055,1540 +1088,1286 @@
   }
 
   function bindSharedSessionHeaderEvents(root) {
-    root.querySelectorAll('[data-goto-route]').forEach((el) => {
-      el.addEventListener('click', () => navigateTo(el.dataset.gotoRoute));
-    });
+    const patientSelect = document.getElementById('pk-header-patient-select');
+    if (patientSelect) {
+      patientSelect.addEventListener('change', () => {
+        state.session.patientId = patientSelect.value;
+        renderApp();
+        if (state.session.patientId) {
+          const p = getPatientById(state.session.patientId);
+          showToast(`Đã gắn phiên khám với bệnh nhân ${p.name} (${p.id}).`, 'success');
+        }
+      });
+    }
+
+    const newPtBtn = document.getElementById('pk-btn-new-patient');
+    if (newPtBtn) {
+      newPtBtn.addEventListener('click', openQuickCreatePatientModal);
+    }
 
     root.querySelectorAll('[data-step-route]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.stepRoute;
-        if (target !== 'session-step-1' && state.session.visibleTranscript.length === 0) {
-          state.session.visibleTranscript = [...DATA.liveTranscriptTemplate];
-          state.session.elapsedSeconds = 42;
+        if (target === 'session-step-2') state.session.step1Completed = true;
+        if (target === 'session-step-3') {
+          state.session.step1Completed = true;
+          state.session.step2Completed = true;
         }
         navigateTo(target);
       });
     });
-
-    const swNa = document.getElementById('btn-switch-na');
-    if (swNa) {
-      swNa.addEventListener('click', () => {
-        loadPatientIntoSession('BN-001', {
-          ticketLabel: 'Ngoại tuyến',
-          prefillTranscript: state.currentRoute !== 'session-step-1',
-          autoCheckShield: state.currentRoute === 'session-step-3'
-        });
-        renderApp();
-        showToast('Đã chuyển về bệnh nhân mặc định Nguyễn An (BN-001 · eGFR 92 mL/phút).', 'success');
-      });
-    }
-
-    const swRenal = document.getElementById('btn-switch-renal-demo');
-    if (swRenal) {
-      swRenal.addEventListener('click', () => {
-        loadPatientIntoSession('BN-036', {
-          ticketLabel: 'Ngoại tuyến',
-          prefillTranscript: state.currentRoute !== 'session-step-1',
-          autoCheckShield: state.currentRoute === 'session-step-3'
-        });
-        renderApp();
-        showToast('Đã nạp hồ sơ Đỗ Hải Yến (eGFR 44 mL/phút) để kiểm thử hiệu chỉnh liều thận.', 'warning');
-      });
-    }
   }
 
-  // =========================================================================
-  // MÀN HÌNH 4: BƯỚC 1 — GHI NHẬN HỘI THOẠI CỤC BỘ (#session-step-1)
-  // =========================================================================
-  function renderTranscriptBubblesHtml(list, showEvidenceState = false) {
-    if (!list || list.length === 0) {
-      return `
-        <div style="text-align:center;padding:38px 20px;color:var(--text-secondary);">
-          <div style="width:44px;height:44px;border-radius:50%;background:var(--mint-bg);color:var(--primary);display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;">
-            ${ICONS.mic}
+  function openQuickCreatePatientModal() {
+    const modalRoot = document.getElementById('modal-root');
+    modalRoot.classList.remove('hidden');
+    modalRoot.innerHTML = `
+      <div class="backdrop-overlay" id="pk-new-pt-backdrop">
+        <div class="modal-dialog" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <h3 class="modal-title">Thêm bệnh nhân mới vào phiên khám</h3>
+            <button type="button" class="btn-ghost" id="pk-close-new-pt">${ICONS.x}</button>
           </div>
-          <div style="font-weight:700;color:var(--text-primary);margin-bottom:4px;">PhoWhisper Local ASR đang chờ tín hiệu micro</div>
-          <div style="font-size:12.5px;">Xác nhận sự đồng ý của bệnh nhân và bấm nút ghi âm tròn để tách lời thoại [Bác sĩ] – [Bệnh nhân] hoàn toàn cục bộ.</div>
-        </div>
-      `;
-    }
-
-    return list
-      .map((item) => {
-        const isHighlighted = showEvidenceState && item.id === state.session.highlightedTranscriptId;
-        const isPlayingThis = showEvidenceState && item.id === state.session.playingTranscriptId;
-        return `
-          <div
-            class="chat-bubble ${item.speaker} ${isHighlighted ? 'evidence-highlight' : ''} ${isPlayingThis ? 'playing-snippet' : ''}"
-            id="tr-item-${item.id}"
-          >
-            <div class="chat-meta">
-              <span class="chat-speaker">
-                ${escapeHtml(item.speakerTag)}
-                ${
-                  isPlayingThis
-                    ? '<span class="badge badge-green badge-no-dot" style="margin-left:6px;padding:1px 8px;font-size:11px;">▶ Đang phát bằng chứng 5s</span>'
-                    : isHighlighted
-                    ? '<span class="badge badge-green badge-no-dot" style="margin-left:6px;padding:1px 8px;font-size:11px;">Mốc bằng chứng</span>'
-                    : ''
-                }
-              </span>
-              <span class="chat-time">${escapeHtml(item.time)}</span>
+          <div class="modal-body">
+            <div class="form-group">
+              <label class="form-label" for="new-pt-name">Họ và tên bệnh nhân</label>
+              <input type="text" id="new-pt-name" class="input-control" placeholder="Ví dụ: Nguyễn Văn Bình" />
             </div>
-            <div class="chat-text">“${escapeHtml(item.text)}”</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label" for="new-pt-age">Tuổi</label>
+                <input type="number" id="new-pt-age" class="input-control" value="${escapeHtml(state.session.demographics.age)}" />
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label" for="new-pt-gender">Giới tính</label>
+                <select id="new-pt-gender" class="select-control">
+                  <option value="Nam">Nam</option>
+                  <option value="Nữ">Nữ</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label" for="new-pt-weight">Cân nặng (kg)</label>
+                <input type="number" id="new-pt-weight" class="input-control" value="${escapeHtml(state.session.demographics.weight)}" />
+              </div>
+            </div>
           </div>
-        `;
-      })
-      .join('');
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="pk-cancel-new-pt">Hủy</button>
+            <button type="button" class="btn btn-primary" id="pk-save-new-pt">Tạo & Chọn bệnh nhân</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      modalRoot.classList.add('hidden');
+      modalRoot.innerHTML = '';
+    };
+
+    document.getElementById('pk-close-new-pt').addEventListener('click', close);
+    document.getElementById('pk-cancel-new-pt').addEventListener('click', close);
+    document.getElementById('pk-new-pt-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'pk-new-pt-backdrop') close();
+    });
+
+    document.getElementById('pk-save-new-pt').addEventListener('click', () => {
+      const nameVal = document.getElementById('new-pt-name').value.trim();
+      if (!nameVal) {
+        showToast('Vui lòng nhập họ và tên bệnh nhân.', 'warning');
+        return;
+      }
+      const ageVal = Number(document.getElementById('new-pt-age').value) || 60;
+      const genderVal = document.getElementById('new-pt-gender').value;
+      const weightVal = Number(document.getElementById('new-pt-weight').value) || 60;
+
+      const words = nameVal.split(/\s+/).filter(Boolean);
+      const initials =
+        words.length >= 2
+          ? (words[words.length - 2][0] + words[words.length - 1][0]).toUpperCase()
+          : nameVal.slice(0, 2).toUpperCase();
+
+      const newId = `BN-0${40 + DATA.patients.length}`;
+      const newPt = {
+        id: newId,
+        initials,
+        name: nameVal,
+        age: ageVal,
+        dob: `01/01/${2026 - ageVal}`,
+        gender: genderVal,
+        phone: '0901 234 567',
+        weight: `${weightVal} kg`,
+        weightNum: weightVal,
+        height: '1m65',
+        egfr: '85 mL/phút',
+        egfrNum: 85,
+        bloodType: 'O+',
+        ticketMode: 'Phiên mới',
+        hasAllergy: false,
+        allergySummary: 'Không ghi nhận',
+        allergyDetail: 'Chưa ghi nhận tiền sử dị ứng.',
+        lastVisit: '23/12/2026',
+        currentMedsStatus: 'Chưa xác minh',
+        currentMedsList: [],
+        medicalHistory: ['Hồ sơ mới khởi tạo từ Phiên khám'],
+        lastVisitSummary: {
+          date: '23/12/2026',
+          department: state.selectedDepartment,
+          templateUsed: 'Mẫu 01/BV - Nội khoa',
+          doctor: DATA.doctor.name,
+          diagnosis: 'Đang khám lâm sàng',
+          vitals: 'Đang cập nhật',
+          summary: 'Bệnh nhân mới tiếp nhận trực tiếp tại bàn khám.'
+        },
+        visitHistory: [
+          {
+            date: '23/12/2026',
+            code: 'PK-MOI',
+            template: 'Mẫu 01/BV - Nội khoa',
+            diagnosis: 'Đang khám',
+            doctor: DATA.doctor.name,
+            status: 'Đang khám'
+          }
+        ]
+      };
+
+      DATA.patients.unshift(newPt);
+      state.session.patientId = newPt.id;
+      state.session.demographics.age = String(ageVal);
+      state.session.demographics.gender = genderVal === 'Nữ' ? 'Nữ (F)' : 'Nam (M)';
+      state.session.demographics.weight = String(weightVal);
+      close();
+      renderApp();
+      showToast(`Đã tạo và chọn bệnh nhân ${newPt.name} (${newPt.id}).`, 'success');
+    });
   }
 
+  // =========================================================================
+  // BƯỚC 1 — GHI NHẬN HỘI THOẠI (#session-step-1)
+  // =========================================================================
   function renderSessionStep1(root, footerEl) {
-    const waveBarsHtml = Array.from({ length: 26 })
-      .map(() => '<span class="wave-bar"></span>')
-      .join('');
+    const scenarios = DATA.sessionScenarios || [];
 
     root.innerHTML = `
       ${renderSharedSessionHeader(1)}
 
-      <div class="step1-grid">
-        <!-- Cột trái: Ghi âm cục bộ PhoWhisper + Hội thoại trực tiếp -->
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div class="card-title">Ghi âm cục bộ (PhoWhisper Local ASR)</div>
-                <div class="card-subtitle">Xử lý giọng nói tiếng Việt trên GPU nội bộ · Không truyền âm thanh ra ngoài</div>
-              </div>
-              <span>
-                ${
-                  state.session.isRecording
-                    ? '<span class="badge badge-red">Đang ghi âm Local ASR</span>'
-                    : state.session.elapsedSeconds > 0
-                    ? '<span class="badge badge-green">Đã đệm âm thanh RAM</span>'
-                    : '<span class="badge badge-neutral">Chờ bắt đầu</span>'
-                }
-              </span>
-            </div>
-            <div class="card-body recorder-box">
-              <label class="consent-banner" id="consent-label-box">
-                <input type="checkbox" id="consent-checkbox" ${state.session.consentGiven ? 'checked' : ''} />
-                <span>Tôi xác nhận bệnh nhân đã đồng ý ghi âm (âm thanh tự hủy sau khi ký xác nhận)</span>
-              </label>
+      <!-- Thanh công cụ trên cùng -->
+      <div class="pk-toolbar-card">
+        <button
+          type="button"
+          class="btn-record-red ${state.session.isRecording ? 'is-recording' : ''}"
+          id="pk-btn-record-audio"
+        >
+          <span>${state.session.isRecording ? '■' : '●'}</span>
+          <span id="pk-record-btn-label">
+            ${
+              state.session.isRecording
+                ? `Đang ghi âm (${formatMMSS(state.session.elapsedSeconds)})`
+                : 'Ghi âm hội thoại'
+            }
+          </span>
+        </button>
 
-              <div class="recorder-controls-panel">
-                <button
-                  type="button"
-                  id="btn-toggle-record"
-                  class="record-main-btn ${state.session.isRecording ? 'recording' : ''}"
-                  title="${state.session.isRecording ? 'Tạm dừng ghi âm' : 'Bắt đầu ghi âm cục bộ'}"
-                >
-                  ${state.session.isRecording ? ICONS.pause : ICONS.mic}
-                </button>
+        <button type="button" class="btn btn-secondary" id="pk-btn-upload-wav">
+          <span>Tải tệp .wav</span>
+        </button>
+        <input type="file" id="pk-wav-file-input" accept=".wav,audio/*" class="hidden" />
 
-                <div>
-                  <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Thời gian thực</div>
-                  <div class="timer-display" id="record-timer-text">${formatMMSS(state.session.elapsedSeconds)}</div>
-                </div>
+        <select id="pk-sample-dialogue-select" class="select-control pk-toolbar-select" aria-label="Dùng hội thoại mẫu">
+          <option value="">Dùng hội thoại mẫu...</option>
+          ${scenarios
+            .map(
+              (sc) => `
+            <option value="${escapeHtml(sc.id)}" ${sc.id === state.session.scenarioId ? 'selected' : ''}>
+              ${escapeHtml(sc.title)}
+            </option>
+          `
+            )
+            .join('')}
+        </select>
+      </div>
 
-                <div class="waveform ${state.session.isRecording ? 'active' : ''}" id="record-waveform">
-                  ${waveBarsHtml}
-                </div>
-
-                <button type="button" class="btn btn-secondary" id="btn-finish-record">
-                  <span style="color:#DC2626;display:flex;">${ICONS.square}</span>
-                  <span>Kết thúc</span>
-                </button>
-              </div>
-            </div>
+      <!-- Khung chính Bước 1 -->
+      <div class="pk-step1-main-card">
+        <div class="pk-hero-center">
+          <div class="pk-mic-circle">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
           </div>
-
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div class="card-title">Hội thoại trực tiếp</div>
-                <div class="card-subtitle">Tự động phân tách [Bác sĩ] và [Bệnh nhân] theo mốc thời gian (00:08, 00:15, 00:24, 00:31)</div>
-              </div>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-fill-sample-dialogue">
-                Nạp nhanh 4 lượt thoại mẫu
-              </button>
-            </div>
-            <div class="card-body">
-              <div class="transcript-stream" id="live-transcript-box" style="max-height:330px;">
-                ${renderTranscriptBubblesHtml(state.session.visibleTranscript, false)}
-              </div>
-            </div>
-          </div>
+          <h2 class="pk-hero-heading">Bắt đầu bằng một hội thoại</h2>
+          <p class="pk-hero-sub">
+            ${
+              state.session.uploadedWavName
+                ? `Đã nạp tệp âm thanh: ${escapeHtml(state.session.uploadedWavName)}`
+                : 'Ghi âm trực tiếp, tải tệp âm thanh .wav hoặc chọn nhanh một kịch bản lâm sàng mẫu bên dưới'
+            }
+          </p>
         </div>
 
-        <!-- Cột phải: Chọn Mẫu bệnh án Bộ Y tế + Nhập nhanh + Ghi chú -->
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div class="card-title">Mẫu bệnh án chuyên khoa (Bộ Y tế)</div>
-                <div class="card-subtitle">Hệ thống 29 biểu mẫu bệnh án chuẩn hóa theo quy định Bộ Y tế</div>
+        ${
+          state.session.isRecording
+            ? `
+              <div class="pk-live-rec-strip">
+                <div style="display:flex;align-items:center;gap:10px;color:#B91C1C;font-weight:700;font-size:13px;">
+                  <span>● Đang thu âm hội thoại phòng khám...</span>
+                  <span class="code-pill" id="pk-live-rec-timer">${formatMMSS(state.session.elapsedSeconds)}</span>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="pk-btn-stop-rec-inline">Hoàn tất thu âm</button>
               </div>
-            </div>
-            <div class="card-body">
-              <div class="form-group" style="margin-bottom:14px;">
-                <label class="form-label" for="step1-moh-template">Chọn mẫu bệnh án áp dụng</label>
-                <select id="step1-moh-template" class="select-control" style="font-weight:700;color:var(--primary);background:var(--mint-soft);">
-                  ${DATA.mohTemplates
-                    .map(
-                      (tpl) => `
-                    <option value="${escapeHtml(tpl.code)}" ${tpl.code === state.session.selectedTemplateCode ? 'selected' : ''}>
-                      ${escapeHtml(tpl.name)}
-                    </option>
-                  `
-                    )
-                    .join('')}
-                </select>
-              </div>
+            `
+            : ''
+        }
 
-              <div class="form-group">
-                <label class="form-label" for="input-chief-complaint">Nhập nhanh: Lý do đến khám</label>
-                <input
-                  type="text"
-                  id="input-chief-complaint"
-                  class="input-control"
-                  value="${escapeHtml(state.session.quickChiefComplaint)}"
-                  placeholder="Ví dụ: Ho, đau họng cấp..."
-                />
-              </div>
-
-              <div class="form-group" style="margin-bottom:0;">
-                <label class="form-label" for="input-onset-time">Thời gian khởi phát</label>
-                <input
-                  type="text"
-                  id="input-onset-time"
-                  class="input-control"
-                  value="${escapeHtml(state.session.quickOnset)}"
-                  placeholder="Ví dụ: Cách đây 2 ngày..."
-                />
-              </div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div class="card-title">Ghi chú bác sĩ</div>
-                <div class="card-subtitle">Ghi nhanh dấu hiệu quan sát lâm sàng tại bàn khám</div>
-              </div>
-            </div>
-            <div class="card-body">
-              <textarea
-                id="input-doctor-notes"
-                class="textarea-control"
-                rows="5"
-                placeholder="Ghi nhận sơ bộ của bác sĩ..."
-              >${escapeHtml(state.session.doctorNotes)}</textarea>
-            </div>
-          </div>
+        <!-- 3 thẻ chọn kịch bản mẫu xếp dọc, full-width -->
+        <div class="pk-scenarios-stack">
+          ${scenarios
+            .map((sc) => {
+              const isSelected = sc.id === state.session.scenarioId;
+              return `
+                <button
+                  type="button"
+                  class="pk-scenario-card ${isSelected ? 'selected' : ''}"
+                  data-scenario-id="${escapeHtml(sc.id)}"
+                >
+                  <div>
+                    <div class="pk-scenario-title">${escapeHtml(sc.title)}</div>
+                    <div class="pk-scenario-desc">${escapeHtml(sc.subtitle)}</div>
+                  </div>
+                  ${
+                    isSelected
+                      ? '<span class="badge badge-green">Đang chọn</span>'
+                      : '<span style="font-size:12.5px;font-weight:600;color:var(--primary);">Chọn mẫu →</span>'
+                  }
+                </button>
+              `;
+            })
+            .join('')}
         </div>
       </div>
     `;
 
     footerEl.innerHTML = `
-      <div class="footer-legal-note">
-        <span style="color:var(--primary);display:flex;">${ICONS.shieldCheck}</span>
-        <span>Zero-Data-Egress: Tệp ghi âm chỉ lưu tạm trên RAM máy chủ nội bộ và tự động hủy vĩnh viễn ngay sau khi bác sĩ ký số bệnh án.</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:10px;">
-        <button type="button" class="btn btn-secondary" id="step1-save-draft">Lưu nháp</button>
-        <button type="button" class="btn btn-primary" id="step1-next-btn">Tiếp tục: Xác minh mẫu bệnh án Bộ Y tế →</button>
-      </div>
+      <button type="button" class="btn btn-secondary" id="pk-step1-back-dashboard">← Tổng quan</button>
+      <button type="button" class="btn btn-primary btn-lg" id="pk-step1-continue">Tiếp tục →</button>
     `;
 
     bindSharedSessionHeaderEvents(root);
 
-    document.getElementById('step1-moh-template').addEventListener('change', (e) => {
-      state.session.selectedTemplateCode = e.target.value;
-      renderSessionStep1(root, footerEl);
-      const tpl = getTemplateByCode(state.session.selectedTemplateCode);
-      showToast(`Đã chọn biểu mẫu chuẩn: ${tpl.name}.`, 'success');
-    });
-
-    const consentCheckbox = document.getElementById('consent-checkbox');
-    consentCheckbox.addEventListener('change', () => {
-      state.session.consentGiven = consentCheckbox.checked;
-      if (!consentCheckbox.checked && state.session.isRecording) {
-        stopRecordingSession();
-        renderSessionStep1(root, footerEl);
-      }
-    });
-
-    document.getElementById('input-chief-complaint').addEventListener('input', (e) => {
-      state.session.quickChiefComplaint = e.target.value;
-    });
-    document.getElementById('input-onset-time').addEventListener('input', (e) => {
-      state.session.quickOnset = e.target.value;
-    });
-    document.getElementById('input-doctor-notes').addEventListener('input', (e) => {
-      state.session.doctorNotes = e.target.value;
-    });
-
-    document.getElementById('btn-toggle-record').addEventListener('click', () => {
-      if (!state.session.consentGiven) {
-        showToast('Bắt buộc xác nhận bệnh nhân đã đồng ý ghi âm trước khi kích hoạt PhoWhisper.', 'warning');
-        document.getElementById('consent-label-box').style.boxShadow = '0 0 0 3px rgba(245, 158, 11, 0.35)';
-        return;
-      }
-
+    // Nút Ghi âm hội thoại
+    document.getElementById('pk-btn-record-audio').addEventListener('click', () => {
       if (state.session.isRecording) {
-        stopRecordingSession();
-        showToast('Đã tạm dừng thu âm cục bộ.', 'warning');
+        stopAllTimers();
+        state.session.step1Completed = true;
+        renderSessionStep1(root, footerEl);
+        showToast('Đã dừng ghi âm và trích xuất dữ liệu lâm sàng sang Bước 2.', 'success');
       } else {
-        startRecordingSession();
+        state.session.isRecording = true;
+        state.session.elapsedSeconds = 0;
+        renderSessionStep1(root, footerEl);
+        state.session.timerId = setInterval(() => {
+          state.session.elapsedSeconds += 1;
+          const lbl = document.getElementById('pk-record-btn-label');
+          const inlineTimer = document.getElementById('pk-live-rec-timer');
+          const tStr = formatMMSS(state.session.elapsedSeconds);
+          if (lbl) lbl.textContent = `Đang ghi âm (${tStr})`;
+          if (inlineTimer) inlineTimer.textContent = tStr;
+        }, 1000);
       }
-      renderSessionStep1(root, footerEl);
     });
 
-    document.getElementById('btn-finish-record').addEventListener('click', () => {
-      stopRecordingSession();
-      state.session.visibleTranscript = [...DATA.liveTranscriptTemplate];
-      if (state.session.elapsedSeconds < 31) state.session.elapsedSeconds = 42;
-      renderSessionStep1(root, footerEl);
-      showToast('Đã kết thúc thu âm và bóc tách dữ liệu vào Mẫu bệnh án Bộ Y tế.', 'success');
-    });
+    const stopInlineBtn = document.getElementById('pk-btn-stop-rec-inline');
+    if (stopInlineBtn) {
+      stopInlineBtn.addEventListener('click', () => {
+        stopAllTimers();
+        state.session.step1Completed = true;
+        renderSessionStep1(root, footerEl);
+        showToast('Đã hoàn tất thu âm hội thoại.', 'success');
+      });
+    }
 
-    document.getElementById('btn-fill-sample-dialogue').addEventListener('click', () => {
-      state.session.visibleTranscript = [...DATA.liveTranscriptTemplate];
-      if (state.session.elapsedSeconds === 0) state.session.elapsedSeconds = 42;
-      renderSessionStep1(root, footerEl);
-      showToast('Đã nạp đủ 4 lượt thoại mẫu (00:08, 00:15, 00:24, 00:31).', 'success');
-    });
-
-    document.getElementById('step1-save-draft').addEventListener('click', () => {
-      showToast('Đã lưu nháp phiên ghi nhận trên máy chủ cục bộ.', 'success');
-    });
-
-    document.getElementById('step1-next-btn').addEventListener('click', () => {
-      stopRecordingSession();
-      if (state.session.visibleTranscript.length === 0) {
-        state.session.visibleTranscript = [...DATA.liveTranscriptTemplate];
-        state.session.elapsedSeconds = 42;
+    // Nút Tải tệp .wav
+    const wavBtn = document.getElementById('pk-btn-upload-wav');
+    const wavInput = document.getElementById('pk-wav-file-input');
+    wavBtn.addEventListener('click', () => wavInput.click());
+    wavInput.addEventListener('change', () => {
+      if (wavInput.files && wavInput.files[0]) {
+        state.session.uploadedWavName = wavInput.files[0].name;
+        state.session.step1Completed = true;
+        renderSessionStep1(root, footerEl);
+        showToast(`Đã tải và phân tích tệp âm thanh "${wavInput.files[0].name}".`, 'success');
       }
+    });
+
+    // Dropdown Dùng hội thoại mẫu...
+    document.getElementById('pk-sample-dialogue-select').addEventListener('change', (e) => {
+      if (e.target.value) {
+        loadScenarioIntoSession(e.target.value, true);
+        state.session.step1Completed = true;
+        renderSessionStep1(root, footerEl);
+        const sc = scenarios.find((s) => s.id === e.target.value);
+        if (sc) showToast(`Đã nạp kịch bản: ${sc.title}.`, 'success');
+      }
+    });
+
+    // Click chọn 1 trong 3 thẻ kịch bản mẫu
+    root.querySelectorAll('[data-scenario-id]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const scId = card.dataset.scenarioId;
+        loadScenarioIntoSession(scId, true);
+        state.session.step1Completed = true;
+        renderSessionStep1(root, footerEl);
+        const sc = scenarios.find((s) => s.id === scId);
+        if (sc) showToast(`Đã nạp dữ liệu kịch bản "${sc.title}" cho Bước 2 & Bước 3.`, 'success');
+      });
+    });
+
+    document.getElementById('pk-step1-back-dashboard').addEventListener('click', () => {
+      stopAllTimers();
+      navigateTo('dashboard');
+    });
+
+    document.getElementById('pk-step1-continue').addEventListener('click', () => {
+      stopAllTimers();
+      state.session.step1Completed = true;
       navigateTo('session-step-2');
     });
   }
 
-  function startRecordingSession() {
-    state.session.isRecording = true;
-    if (state.session.timerId) clearInterval(state.session.timerId);
-
-    state.session.timerId = setInterval(() => {
-      state.session.elapsedSeconds += 1;
-      const timerEl = document.getElementById('record-timer-text');
-      if (timerEl) timerEl.textContent = formatMMSS(state.session.elapsedSeconds);
-
-      const triggerMap = [
-        { atSec: 2, index: 0 },
-        { atSec: 5, index: 1 },
-        { atSec: 8, index: 2 },
-        { atSec: 11, index: 3 }
-      ];
-
-      let added = false;
-      triggerMap.forEach((tr) => {
-        const tpl = DATA.liveTranscriptTemplate[tr.index];
-        if (
-          state.session.elapsedSeconds >= tr.atSec &&
-          tpl &&
-          !state.session.visibleTranscript.some((v) => v.id === tpl.id)
-        ) {
-          state.session.visibleTranscript.push(tpl);
-          added = true;
-        }
-      });
-
-      if (added) {
-        const box = document.getElementById('live-transcript-box');
-        if (box) {
-          box.innerHTML = renderTranscriptBubblesHtml(state.session.visibleTranscript, false);
-          box.scrollTop = box.scrollHeight;
-        }
-      }
-    }, 1000);
-  }
-
-  function stopRecordingSession() {
-    if (state.session.timerId) {
-      clearInterval(state.session.timerId);
-      state.session.timerId = null;
-    }
-    state.session.isRecording = false;
-  }
-
   // =========================================================================
-  // MÀN HÌNH 5: BƯỚC 2 — XÁC MINH MẪU BỆNH ÁN BỘ Y TẾ (#session-step-2)
+  // BƯỚC 2 — XÁC MINH BỆNH ÁN (#session-step-2)
   // =========================================================================
-  function playEvidenceSnippet5s(transcriptId, startSec, labelText, root, footerEl) {
-    if (state.session.audioTimerId) {
-      clearInterval(state.session.audioTimerId);
-      state.session.audioTimerId = null;
-    }
-
-    const endSec = Math.min(42, startSec + 5);
-    state.session.highlightedTranscriptId = transcriptId;
-    state.session.playingTranscriptId = transcriptId;
-    state.session.isPlayingAudio = true;
-    state.session.audioPlaySec = startSec;
-    state.session.audioSnippetEndSec = endSec;
-    state.session.audioSnippetLabel = labelText;
-
-    renderSessionStep2(root, footerEl);
-
-    const bubble = document.getElementById(`tr-item-${transcriptId}`);
-    if (bubble) bubble.scrollIntoView({ behavior: 'smooth', block: 'center' });
-
-    state.session.audioTimerId = setInterval(() => {
-      state.session.audioPlaySec += 1;
-      const fill = document.getElementById('step2-audio-fill');
-      const clk = document.getElementById('step2-audio-clock');
-      if (fill && clk) {
-        fill.style.width = `${Math.min(100, Math.round((state.session.audioPlaySec / 42) * 100))}%`;
-        clk.textContent = `${formatMMSS(state.session.audioPlaySec)} / 00:42`;
-      }
-      if (state.session.audioPlaySec >= endSec) {
-        clearInterval(state.session.audioTimerId);
-        state.session.audioTimerId = null;
-        state.session.isPlayingAudio = false;
-        state.session.playingTranscriptId = null;
-        state.session.audioSnippetEndSec = null;
-        renderSessionStep2(root, footerEl);
-      }
-    }, 650);
+  function getIcdChipsArray(rawStr) {
+    return String(rawStr || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
   }
 
   function renderSessionStep2(root, footerEl) {
-    const tpl = getTemplateByCode(state.session.selectedTemplateCode);
-    const rec = state.session.mohRecord;
-    const transcriptList =
-      state.session.visibleTranscript.length > 0
-        ? state.session.visibleTranscript
-        : DATA.liveTranscriptTemplate;
+    const templates = DATA.sessionFormTemplates || [];
+    const currentTpl =
+      templates.find((t) => t.id === state.session.templateId) || templates[0];
 
-    const progressPct = Math.min(100, Math.round((state.session.audioPlaySec / 42) * 100));
-    const hasClinicalFilled = rec.khamLamSang.trim().length > 0;
+    const demo = state.session.demographics;
+    const hc = state.session.historyCards;
+    const sf = state.session.specialtyFields;
+    const icdChips = getIcdChipsArray(state.session.icdInput);
+
+    const subcardDefs = [
+      {
+        key: 'personalFamily',
+        title: 'Tiền sử bản thân / gia đình',
+        dangerBadge: false
+      },
+      {
+        key: 'allergy',
+        title: 'Tiền sử dị ứng',
+        dangerBadge: true
+      },
+      {
+        key: 'currentMeds',
+        title: 'Thuốc đang dùng',
+        dangerBadge: false
+      },
+      {
+        key: 'physicalExam',
+        title: 'Khám bệnh (toàn thân & các cơ quan)',
+        dangerBadge: false
+      }
+    ];
 
     root.innerHTML = `
       ${renderSharedSessionHeader(2)}
 
-      <div class="step2-grid">
-        <!-- CỘT 1: HỘI THOẠI GỐC -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">Hội thoại gốc</div>
-              <div class="card-subtitle">Đối chiếu đoạn bằng chứng âm thanh 5 giây</div>
-            </div>
-            <span class="code-pill">00:42</span>
-          </div>
-          <div class="card-body">
-            <div class="audio-player-bar">
-              <button type="button" class="btn btn-soft btn-sm" id="btn-replay-full-audio">
-                <span style="display:flex;">${state.session.isPlayingAudio ? ICONS.pause : ICONS.play}</span>
-                <span>${state.session.isPlayingAudio ? 'Dừng' : 'Phát lại'}</span>
-              </button>
-              <div class="audio-progress-track">
-                <div class="audio-progress-fill" id="step2-audio-fill" style="width:${progressPct}%;"></div>
-              </div>
-              <span class="code-pill" id="step2-audio-clock">${formatMMSS(state.session.audioPlaySec)} / 00:42</span>
-            </div>
+      <!-- Card chọn Mẫu bệnh án -->
+      <div class="pk-template-picker-card">
+        <label class="form-label" for="pk-step2-template-select">Mẫu bệnh án</label>
+        <select id="pk-step2-template-select" class="select-control">
+          ${templates
+            .map(
+              (tpl) => `
+            <option value="${escapeHtml(tpl.id)}" ${tpl.id === currentTpl.id ? 'selected' : ''}>
+              ${escapeHtml(tpl.label)}
+            </option>
+          `
+            )
+            .join('')}
+        </select>
+      </div>
 
-            ${
-              state.session.playingTranscriptId
-                ? `
-                  <div class="snippet-playing-notice">
-                    <span>▶</span>
-                    <span>Đang phát bằng chứng 5 giây: ${escapeHtml(state.session.audioSnippetLabel)}</span>
-                  </div>
-                `
-                : ''
-            }
+      <!-- Card chính: Bệnh án điện tử -->
+      <div class="pk-emr-card">
+        <h2 class="pk-emr-main-title">Bệnh án điện tử — ${escapeHtml(currentTpl.label)}</h2>
 
-            <div class="transcript-stream" style="max-height:540px;">
-              ${renderTranscriptBubblesHtml(transcriptList, true)}
-            </div>
-          </div>
+        <div class="pk-code-banner">
+          <span class="pk-code-tag">${escapeHtml(currentTpl.id)}</span>
         </div>
 
-        <!-- CỘT 2: MẪU BỆNH ÁN CHUẨN BỘ Y TẾ (CẤU TRÚC MỤC I -> MỤC V) -->
-        <div class="card">
-          <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+        <!-- MỤC I: Hành chính & nhân trắc -->
+        <div class="pk-section-block">
+          <div class="pk-sec-header">
+            <span class="pk-roman-badge">I</span>
+            <span class="pk-sec-title">Hành chính & nhân trắc</span>
+          </div>
+
+          <div class="pk-grid-4">
             <div>
-              <div class="card-title">Mẫu bệnh án chuẩn Bộ Y tế</div>
-              <div class="card-subtitle"> Bóc tách có kiểm soát từ hội thoại & hồ sơ lịch sử HIS</div>
+              <label class="form-label" for="pk-demo-age">Tuổi</label>
+              <input type="number" id="pk-demo-age" class="input-control" value="${escapeHtml(demo.age)}" />
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <select id="step2-moh-template-select" class="select-control" style="padding:5px 10px;font-size:12.5px;font-weight:700;color:var(--primary);width:auto;">
-                ${DATA.mohTemplates
-                  .map(
-                    (t) => `
-                  <option value="${escapeHtml(t.code)}" ${t.code === state.session.selectedTemplateCode ? 'selected' : ''}>
-                    ${escapeHtml(t.name)}
-                  </option>
-                `
-                  )
-                  .join('')}
+
+            <div>
+              <label class="form-label" for="pk-demo-gender">Giới tính</label>
+              <select id="pk-demo-gender" class="select-control">
+                <option value="Nam (M)" ${demo.gender === 'Nam (M)' ? 'selected' : ''}>Nam (M)</option>
+                <option value="Nữ (F)" ${demo.gender === 'Nữ (F)' ? 'selected' : ''}>Nữ (F)</option>
               </select>
-              ${state.session.recordVerified ? renderBadge('Đã duyệt') : renderBadge('Nháp · Cần duyệt')}
-            </div>
-          </div>
-
-          <div class="card-body">
-            <div class="moh-sections-list">
-              <!-- Mục I -->
-              <div class="moh-section-box">
-                <div class="moh-section-header">
-                  <span class="moh-section-title">I. Lý do vào viện / Khám bệnh</span>
-                  <button type="button" class="btn btn-ghost btn-sm btn-toggle-moh-edit" data-sec="lyDoKham">
-                    ${ICONS.edit} <span>Sửa</span>
-                  </button>
-                </div>
-                ${
-                  state.session.editingSectionKey === 'lyDoKham'
-                    ? `
-                      <input type="text" class="input-control" id="edit-moh-lyDoKham" value="${escapeHtml(rec.lyDoKham)}" />
-                      <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;">
-                        <button type="button" class="btn btn-secondary btn-sm btn-cancel-moh-sec">Hủy</button>
-                        <button type="button" class="btn btn-primary btn-sm btn-save-moh-sec" data-sec="lyDoKham">Lưu</button>
-                      </div>
-                    `
-                    : `<div style="font-size:13.5px;color:var(--text-primary);">${escapeHtml(rec.lyDoKham)}</div>`
-                }
-                <div>
-                  <button
-                    type="button"
-                    class="evidence-chip btn-play-chip"
-                    data-tr-id="TR-2"
-                    data-start="15"
-                    data-label="00:15 → 00:20 (5s) · Tôi bị ho và đau họng từ hai ngày trước"
-                  >
-                    <span>▶ Nghe 00:15 (5s) · “Tôi bị ho và đau họng từ hai ngày trước”</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Mục II -->
-              <div class="moh-section-box">
-                <div class="moh-section-header">
-                  <span class="moh-section-title">II. Quá trình bệnh lý</span>
-                  <button type="button" class="btn btn-ghost btn-sm btn-toggle-moh-edit" data-sec="quaTrinhBenhLy">
-                    ${ICONS.edit} <span>Sửa</span>
-                  </button>
-                </div>
-                ${
-                  state.session.editingSectionKey === 'quaTrinhBenhLy'
-                    ? `
-                      <textarea class="textarea-control" id="edit-moh-quaTrinhBenhLy" rows="2">${escapeHtml(rec.quaTrinhBenhLy)}</textarea>
-                      <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;">
-                        <button type="button" class="btn btn-secondary btn-sm btn-cancel-moh-sec">Hủy</button>
-                        <button type="button" class="btn btn-primary btn-sm btn-save-moh-sec" data-sec="quaTrinhBenhLy">Lưu</button>
-                      </div>
-                    `
-                    : `<div style="font-size:13.5px;color:var(--text-primary);">${escapeHtml(rec.quaTrinhBenhLy)}</div>`
-                }
-                <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                  <button
-                    type="button"
-                    class="evidence-chip btn-play-chip"
-                    data-tr-id="TR-2"
-                    data-start="15"
-                    data-label="00:15 → 00:20 (5s)"
-                  >
-                    <span>▶ Nghe 00:15</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="evidence-chip btn-play-chip"
-                    data-tr-id="TR-4"
-                    data-start="31"
-                    data-label="00:31 → 00:36 (5s) · Ho khan, rát cổ họng, chưa rõ sốt"
-                  >
-                    <span>▶ Nghe 00:31 (5s)</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Mục III: Tiền sử bệnh (Bản thân & Dị ứng) -->
-              <div class="moh-section-box allergy-tint">
-                <div class="moh-section-header">
-                  <span class="moh-section-title">III. Tiền sử bệnh (Bản thân & Dị ứng)</span>
-                  <span class="badge badge-red">Cảnh báo hồ sơ cũ</span>
-                </div>
-                <div style="font-size:13.5px;font-weight:700;color:var(--badge-red-text);">
-                  ${escapeHtml(rec.tienSu)}
-                </div>
-              </div>
-
-              <!-- Mục IV: Khám lâm sàng (Trống/Tô mờ — AI tuyệt đối không tự suy diễn) -->
-              <div class="moh-section-box ${hasClinicalFilled ? '' : 'unrecorded-clinical'}">
-                <div class="moh-section-header">
-                  <span class="moh-section-title">IV. Khám lâm sàng (Toàn thân & Bộ phận — ${escapeHtml(tpl.shortSpecialty)})</span>
-                  <button type="button" class="btn btn-soft btn-sm" id="btn-insert-normal-exam" style="padding:3px 9px;font-size:11.5px;">
-                    + Điền mẫu khám thực thể
-                  </button>
-                </div>
-                <div class="anti-hallucination-tag">
-                  <span>⚠ Chưa ghi nhận trong hội thoại — Bác sĩ tự điền bổ sung (AI không tự suy diễn)</span>
-                </div>
-                <textarea
-                  id="moh-clinical-exam-input"
-                  class="textarea-control"
-                  rows="3"
-                  placeholder="Bác sĩ gõ trực tiếp kết quả khám Toàn thân & ${escapeHtml(tpl.organPrompt)}"
-                  style="background:#FFFFFF;"
-                >${escapeHtml(rec.khamLamSang)}</textarea>
-              </div>
-
-              <!-- Mục V: Chẩn đoán xác định (ICD-10) -->
-              <div class="moh-section-box">
-                <div class="moh-section-header">
-                  <span class="moh-section-title">V. Chẩn đoán xác định (ICD-10)</span>
-                  <span class="code-pill"> Chuẩn danh mục BYT </span>
-                </div>
-                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
-                  <input
-                    type="text"
-                    id="moh-icd-input"
-                    list="icd10-datalist"
-                    class="input-control"
-                    style="font-weight:700;color:var(--primary);"
-                    value="${escapeHtml(rec.chanDoanIcd)}"
-                    placeholder="Nhập hoặc chọn mã ICD-10 (ví dụ: J02.9 - Viêm họng cấp)"
-                  />
-                  <select id="moh-icd-quick-select" class="select-control" style="width:175px;">
-                    <option value="">Chọn nhanh ICD-10...</option>
-                    ${DATA.icdCatalog
-                      .map((icd) => `<option value="${escapeHtml(icd)}">${escapeHtml(icd)}</option>`)
-                      .join('')}
-                  </select>
-                </div>
-                <datalist id="icd10-datalist">
-                  ${DATA.icdCatalog.map((icd) => `<option value="${escapeHtml(icd)}"></option>`).join('')}
-                </datalist>
-              </div>
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
-              <button type="button" class="btn btn-secondary" id="btn-step2-save-draft">Lưu nháp</button>
-              <button type="button" class="btn btn-primary" id="btn-step2-confirm-record">
-                ${ICONS.check}
-                <span>Xác nhận bệnh án</span>
-              </button>
+            <div>
+              <label class="form-label" for="pk-demo-weight">Cân nặng (kg)</label>
+              <input type="number" id="pk-demo-weight" class="input-control" value="${escapeHtml(demo.weight)}" />
+            </div>
+
+            <div>
+              <label class="form-label" for="pk-demo-creatinine">Creatinin máu (mg/dL)</label>
+              <input
+                type="text"
+                inputmode="decimal"
+                id="pk-demo-creatinine"
+                class="input-control"
+                value="${escapeHtml(demo.creatinine)}"
+              />
             </div>
           </div>
         </div>
 
-        <!-- CỘT 3: GỢI Ý CHẨN ĐOÁN PHÂN BIỆT & TRA CỨU PHÁC ĐỒ (LOCAL RAG) -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">
-                <span style="color:var(--primary);display:flex;">${ICONS.bookOpen}</span>
-                <span>Chẩn đoán phân biệt & Phác đồ</span>
-              </div>
-              <div class="card-subtitle">Truy xuất kho văn bản Bộ Y tế nội bộ (Local RAG)</div>
-            </div>
+        <!-- MỤC II: Lý do vào viện & quá trình bệnh lý -->
+        <div class="pk-section-block">
+          <div class="pk-sec-header">
+            <span class="pk-roman-badge">II</span>
+            <span class="pk-sec-title">Lý do vào viện & quá trình bệnh lý</span>
           </div>
-          <div class="card-body">
-            <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--text-secondary);letter-spacing:0.04em;margin-bottom:9px;">
-              Gợi ý chẩn đoán phân biệt (Nhấn để áp dụng vào Mục V)
-            </div>
 
-            <div class="diff-diag-list">
-              ${DATA.differentialSuggestions
-                .map((sug) => {
-                  const isSelected = rec.chanDoanIcd.includes(sug.code);
-                  return `
-                    <div class="diff-diag-card ${isSelected ? 'selected-icd' : ''}" data-apply-icd="${escapeHtml(sug.fullIcd)}" style="cursor:pointer;">
-                      <div class="diff-diag-top">
-                        <strong style="font-size:13px;color:var(--text-primary);">
-                          ${sug.rank}. ${escapeHtml(sug.name)} - ${escapeHtml(sug.code)}
-                        </strong>
-                        <span class="badge ${sug.matchPercent >= 80 ? 'badge-green' : 'badge-neutral'} badge-no-dot">
-                          ${sug.matchPercent}% phù hợp
-                        </span>
+          <div class="pk-null-stack">
+            <!-- Lý do vào viện -->
+            <div class="pk-null-frame">
+              ${
+                state.session.lyDoVaoVien === null
+                  ? `
+                    <div class="pk-null-top">
+                      <div>
+                        <div class="pk-null-label">Lý do vào viện</div>
+                        <div class="pk-null-placeholder">null — không có trong hội thoại</div>
                       </div>
-                      <div class="match-bar-track">
-                        <div class="match-bar-fill" style="width:${sug.matchPercent}%;"></div>
-                      </div>
-                      <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">
-                        ${escapeHtml(sug.evidence)}
-                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" id="pk-btn-add-lydo">
+                        + Thêm lý do vào viện
+                      </button>
                     </div>
-                  `;
-                })
-                .join('')}
-            </div>
-
-            <!-- Hộp Tra cứu Phác đồ Bộ Y tế (Offline RAG) -->
-            <div class="rag-guideline-box">
-              <div class="rag-guideline-header">
-                ${ICONS.shieldCheck}
-                <span>Tra cứu Phác đồ Bộ Y tế (Offline RAG)</span>
-              </div>
-              <div style="font-size:11.5px;color:var(--text-secondary);font-weight:600;">
-                ${escapeHtml(DATA.localRagGuideline.docCode)}
-              </div>
-              <ul class="rag-guideline-bullets">
-                ${DATA.localRagGuideline.bullets
-                  .map((b) => `<li>${escapeHtml(b)}</li>`)
-                  .join('')}
-              </ul>
-            </div>
-
-            <button type="button" class="btn btn-primary btn-full" id="btn-step2-goto-rx">
-              <span>Chuyển sang Kê đơn & Kiểm tra an toàn</span>
-              <span>→</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    footerEl.innerHTML = `
-      <div class="footer-legal-note">
-        <span style="color:var(--primary);display:flex;">${ICONS.shieldCheck}</span>
-        <span>Nguyên tắc Không suy diễn: Mục IV (Khám lâm sàng) luôn giữ trống cho bác sĩ trực tiếp ghi nhận chuyên môn.</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:10px;">
-        <button type="button" class="btn btn-secondary" id="step2-back-btn">← Quay lại ghi nhận</button>
-        <button type="button" class="btn btn-primary" id="step2-next-btn">Chuyển sang Kê đơn & Kiểm tra an toàn →</button>
-      </div>
-    `;
-
-    bindSharedSessionHeaderEvents(root);
-
-    // Chuyển Mẫu bệnh án chuyên khoa Bộ Y tế ngay tại Cột 2
-    document.getElementById('step2-moh-template-select').addEventListener('change', (e) => {
-      state.session.selectedTemplateCode = e.target.value;
-      renderSessionStep2(root, footerEl);
-      const chosen = getTemplateByCode(state.session.selectedTemplateCode);
-      showToast(`Đã chuyển cấu trúc sang ${chosen.name}.`, 'success');
-    });
-
-    // Phát lại toàn bộ hội thoại 00:42
-    document.getElementById('btn-replay-full-audio').addEventListener('click', () => {
-      if (state.session.isPlayingAudio) {
-        stopAllTimers();
-        renderSessionStep2(root, footerEl);
-      } else {
-        state.session.isPlayingAudio = true;
-        state.session.playingTranscriptId = null;
-        if (state.session.audioPlaySec >= 42) state.session.audioPlaySec = 0;
-        renderSessionStep2(root, footerEl);
-        state.session.audioTimerId = setInterval(() => {
-          state.session.audioPlaySec += 1;
-          const fill = document.getElementById('step2-audio-fill');
-          const clk = document.getElementById('step2-audio-clock');
-          if (fill && clk) {
-            fill.style.width = `${Math.min(100, Math.round((state.session.audioPlaySec / 42) * 100))}%`;
-            clk.textContent = `${formatMMSS(state.session.audioPlaySec)} / 00:42`;
-          }
-          if (state.session.audioPlaySec >= 42) {
-            stopAllTimers();
-            renderSessionStep2(root, footerEl);
-          }
-        }, 500);
-      }
-    });
-
-    // Click chip bằng chứng -> highlight lời thoại ở Cột 1 và phát đoạn 5 giây
-    root.querySelectorAll('.btn-play-chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const trId = chip.dataset.trId;
-        const startSec = Number(chip.dataset.start) || 15;
-        const label = chip.dataset.label || '00:15 (5s)';
-        playEvidenceSnippet5s(trId, startSec, label, root, footerEl);
-      });
-    });
-
-    // Sửa Mục I, II
-    root.querySelectorAll('.btn-toggle-moh-edit').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.session.editingSectionKey = btn.dataset.sec;
-        renderSessionStep2(root, footerEl);
-      });
-    });
-
-    root.querySelectorAll('.btn-cancel-moh-sec').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.session.editingSectionKey = null;
-        renderSessionStep2(root, footerEl);
-      });
-    });
-
-    root.querySelectorAll('.btn-save-moh-sec').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sec = btn.dataset.sec;
-        const inp = document.getElementById(`edit-moh-${sec}`);
-        if (inp) {
-          state.session.mohRecord[sec] = inp.value.trim() || state.session.mohRecord[sec];
-        }
-        state.session.editingSectionKey = null;
-        renderSessionStep2(root, footerEl);
-        showToast('Đã cập nhật nội dung mục bệnh án Bộ Y tế.', 'success');
-      });
-    });
-
-    // Mục IV: Bác sĩ gõ trực tiếp khám lâm sàng
-    const examTextarea = document.getElementById('moh-clinical-exam-input');
-    examTextarea.addEventListener('input', () => {
-      state.session.mohRecord.khamLamSang = examTextarea.value;
-    });
-
-    document.getElementById('btn-insert-normal-exam').addEventListener('click', () => {
-      state.session.mohRecord.khamLamSang =
-        'Toàn thân: Bệnh nhân tỉnh, tiếp xúc tốt, HA 120/78 mmHg, Mạch 76 lần/phút, Nhiệt độ 37.2°C. Khám chuyên khoa Tai Mũi Họng: Niêm mạc thành sau họng xung huyết đỏ nhẹ, hai amidan không sưng mủ, không có giả mạc, hạch góc hàm không sờ chạm.';
-      renderSessionStep2(root, footerEl);
-      showToast('Bác sĩ đã điền bổ sung kết quả khám thực thể vào Mục IV.', 'success');
-    });
-
-    // Mục V: ICD-10
-    const icdInput = document.getElementById('moh-icd-input');
-    icdInput.addEventListener('input', () => {
-      state.session.mohRecord.chanDoanIcd = icdInput.value;
-    });
-
-    document.getElementById('moh-icd-quick-select').addEventListener('change', (e) => {
-      if (e.target.value) {
-        state.session.mohRecord.chanDoanIcd = e.target.value;
-        renderSessionStep2(root, footerEl);
-      }
-    });
-
-    // Cột 3: Click chọn gợi ý chẩn đoán phân biệt
-    root.querySelectorAll('[data-apply-icd]').forEach((card) => {
-      card.addEventListener('click', () => {
-        state.session.mohRecord.chanDoanIcd = card.dataset.applyIcd;
-        renderSessionStep2(root, footerEl);
-        showToast(`Đã áp dụng mã ICD-10: ${card.dataset.applyIcd} vào Mục V.`, 'success');
-      });
-    });
-
-    document.getElementById('btn-step2-save-draft').addEventListener('click', () => {
-      showToast(`Đã lưu nháp ${tpl.name} trên hệ thống nội bộ.`, 'success');
-    });
-
-    document.getElementById('btn-step2-confirm-record').addEventListener('click', () => {
-      if (!state.session.mohRecord.khamLamSang.trim()) {
-        showToast('Khuyến nghị bác sĩ điền Mục IV (Khám lâm sàng) trước khi ký duyệt chính thức.', 'warning');
-      }
-      state.session.recordVerified = true;
-      const existingRec = DATA.medicalRecords.find((r) => r.patientId === state.session.patientId);
-      if (existingRec) {
-        existingRec.status = 'Đã duyệt';
-        existingRec.templateCode = tpl.code;
-        existingRec.templateName = tpl.name;
-        existingRec.specialty = tpl.shortSpecialty;
-        existingRec.diagnosis = state.session.mohRecord.chanDoanIcd;
-        existingRec.mohSections.lyDoKham = state.session.mohRecord.lyDoKham;
-        existingRec.mohSections.quaTrinhBenhLy = state.session.mohRecord.quaTrinhBenhLy;
-        existingRec.mohSections.tienSu = state.session.mohRecord.tienSu;
-        if (state.session.mohRecord.khamLamSang.trim()) {
-          existingRec.mohSections.khamLamSang = state.session.mohRecord.khamLamSang;
-        }
-      }
-      renderSessionStep2(root, footerEl);
-      showToast(`Đã xác nhận ${tpl.name} chuẩn Bộ Y tế.`, 'success');
-    });
-
-    document.getElementById('btn-step2-goto-rx').addEventListener('click', () => navigateTo('session-step-3'));
-    document.getElementById('step2-back-btn').addEventListener('click', () => navigateTo('session-step-1'));
-    document.getElementById('step2-next-btn').addEventListener('click', () => navigateTo('session-step-3'));
-  }
-
-  // =========================================================================
-  // MÀN HÌNH 6: BƯỚC 3 — KÊ ĐƠN & LÁ CHẮN AN TOÀN 3 CẤP ĐỘ (#session-step-3)
-  // =========================================================================
-  function recalculateDrugQuantity(drug) {
-    const cat = DATA.drugCatalog.find((c) => c.name === drug.name);
-    const unitName = cat ? cat.unitName : 'viên';
-    const total = (Number(drug.doseUnitCount) || 1) * (Number(drug.freqNum) || 1) * (Number(drug.daysNum) || 1);
-    drug.quantity = `${total} ${unitName}`;
-  }
-
-  function evaluateDeterministicSafety() {
-    const patient = getPatientById(state.session.patientId);
-    const primaryDrug = state.session.drugs[0] || DATA.drugCatalog[0];
-    const cat = DATA.drugCatalog.find((c) => c.name === primaryDrug.name) || DATA.drugCatalog[0];
-
-    const dailyDoseMg = (Number(primaryDrug.strengthMg) || 500) * (Number(primaryDrug.doseUnitCount) || 1) * (Number(primaryDrug.freqNum) || 1);
-    const mgPerKgDay = patient.weightNum ? (dailyDoseMg / patient.weightNum).toFixed(1) : '24.2';
-
-    const hasAmoxicillin = state.session.drugs.some((d) => d.name.toLowerCase().includes('amoxicillin'));
-    const hasPenicillinAllergy =
-      patient.id === 'BN-001' ||
-      (patient.hasAllergy && patient.allergySummary.toLowerCase().includes('penicillin'));
-
-    // Cấp 3: Dị ứng chéo Penicillin
-    const tier3Triggered = hasAmoxicillin && hasPenicillinAllergy;
-    const tier3Resolved = !tier3Triggered || Boolean(state.session.tier3OverrideReason);
-
-    // Cấp 2: Thuốc đang dùng chưa rõ tên HOẶC suy giảm eGFR cần giảm liều
-    const isLowEgfrHighDose = patient.egfrNum < 50 && dailyDoseMg > 1000;
-    const tier2Triggered = true;
-    const tier2Resolved = Boolean(state.session.tier2OverrideReason) || Boolean(state.session.tier2AutoAdjusted);
-
-    return {
-      patient,
-      primaryDrug,
-      catalogMeta: cat,
-      dailyDoseMg,
-      mgPerKgDay,
-      isLowEgfrHighDose,
-      tier3Triggered,
-      tier3Resolved,
-      tier2Triggered,
-      tier2Resolved
-    };
-  }
-
-  function renderSessionStep3(root, footerEl) {
-    const safety = evaluateDeterministicSafety();
-    const isChecked = state.session.shieldChecked;
-    const p = safety.patient;
-
-    root.innerHTML = `
-      ${renderSharedSessionHeader(3)}
-
-      <div class="step3-grid">
-        <!-- CỘT TRÁI: ĐƠN THUỐC -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">Đơn thuốc ngoại trú</div>
-              <div class="card-subtitle">Tự động liên kết Chẩn đoán Mục V từ ${escapeHtml(state.session.selectedTemplateCode)}</div>
-            </div>
-            ${state.session.prescriptionConfirmed ? renderBadge('Đã xác nhận') : renderBadge('Nháp')}
-          </div>
-          <div class="card-body">
-            <div class="diagnosis-summary-box">
-              <div>
-                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--primary);letter-spacing:0.04em;">
-                  Chẩn đoán xác định (Mục V · ICD-10)
-                </div>
-                <div style="font-size:15px;font-weight:800;color:var(--text-primary);margin-top:2px;">
-                  ${escapeHtml(state.session.mohRecord.chanDoanIcd)}
-                </div>
-              </div>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-back-edit-icd">Sửa ICD-10</button>
-            </div>
-
-            <!-- Chọn nhanh thuốc mẫu -->
-            <div class="quick-drug-pills">
-              <span style="font-size:12px;font-weight:700;color:var(--text-secondary);">Chọn nhanh thuốc mẫu:</span>
-              <button type="button" class="quick-pill-btn ${safety.primaryDrug.name === 'Amoxicillin' ? 'active' : ''}" data-quick-drug="Amoxicillin">
-                Amoxicillin 500mg (Kiểm thử Cấp 3)
-              </button>
-              <button type="button" class="quick-pill-btn ${safety.primaryDrug.name === 'Azithromycin' ? 'active' : ''}" data-quick-drug="Azithromycin">
-                Azithromycin 500mg (Macrolid thay thế)
-              </button>
-              <button type="button" class="quick-pill-btn ${safety.primaryDrug.name === 'Paracetamol' ? 'active' : ''}" data-quick-drug="Paracetamol">
-                Paracetamol 500mg
-              </button>
-            </div>
-
-            <!-- Danh sách thuốc -->
-            <div id="rx-drugs-list">
-              ${state.session.drugs
-                .map((drug, idx) => {
-                  const numStr = String(idx + 1).padStart(2, '0');
-                  return `
-                    <div class="drug-item-card">
-                      <div class="drug-item-header">
-                        <span style="font-weight:800;font-size:13.5px;color:var(--primary);">Thuốc ${numStr}</span>
-                        ${
-                          state.session.drugs.length > 1
-                            ? `<button type="button" class="btn btn-ghost btn-sm btn-remove-drug" data-uid="${drug.uid}" style="color:var(--badge-red-text);">
-                                ${ICONS.trash} <span>Xóa</span>
-                              </button>`
-                            : '<span style="font-size:12px;color:var(--text-muted);">Số lượng tự tính = Liều × Tần suất × Số ngày</span>'
-                        }
-                      </div>
-
-                      <div class="drug-form-grid">
-                        <div class="col-span-2">
-                          <label class="form-label">Tên thuốc / hoạt chất</label>
-                          <select class="select-control drug-field-name" data-uid="${drug.uid}">
-                            ${DATA.drugCatalog
-                              .map(
-                                (cat) => `
-                              <option value="${escapeHtml(cat.name)}" ${cat.name === drug.name ? 'selected' : ''}>
-                                ${escapeHtml(cat.label)} — ${escapeHtml(cat.group)}
-                              </option>
-                            `
-                              )
-                              .join('')}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label class="form-label">Hàm lượng</label>
-                          <input type="text" class="input-control drug-field-strength" data-uid="${drug.uid}" value="${escapeHtml(drug.strength)}" />
-                        </div>
-
-                        <div>
-                          <label class="form-label">Liều mỗi lần</label>
-                          <select class="select-control drug-field-dose" data-uid="${drug.uid}">
-                            <option value="1" ${Number(drug.doseUnitCount) === 1 ? 'selected' : ''}>${escapeHtml(drug.strength)} (1 viên)</option>
-                            <option value="2" ${Number(drug.doseUnitCount) === 2 ? 'selected' : ''}>Gấp đôi (2 viên)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label class="form-label">Đường dùng</label>
-                          <select class="select-control drug-field-route" data-uid="${drug.uid}">
-                            <option value="Uống" ${drug.route === 'Uống' ? 'selected' : ''}>Uống</option>
-                            <option value="Ngậm" ${drug.route === 'Ngậm' ? 'selected' : ''}>Ngậm</option>
-                            <option value="Xịt tại chỗ" ${drug.route === 'Xịt tại chỗ' ? 'selected' : ''}>Xịt tại chỗ</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label class="form-label">Tần suất</label>
-                          <select class="select-control drug-field-freq" data-uid="${drug.uid}">
-                            <option value="1" ${Number(drug.freqNum) === 1 ? 'selected' : ''}>1 lần/ngày</option>
-                            <option value="2" ${Number(drug.freqNum) === 2 ? 'selected' : ''}>2 lần/ngày</option>
-                            <option value="3" ${Number(drug.freqNum) === 3 ? 'selected' : ''}>3 lần/ngày</option>
-                            <option value="4" ${Number(drug.freqNum) === 4 ? 'selected' : ''}>4 lần/ngày</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label class="form-label">Thời gian dùng</label>
-                          <select class="select-control drug-field-days" data-uid="${drug.uid}">
-                            <option value="3" ${Number(drug.daysNum) === 3 ? 'selected' : ''}>3 ngày</option>
-                            <option value="5" ${Number(drug.daysNum) === 5 ? 'selected' : ''}>5 ngày</option>
-                            <option value="7" ${Number(drug.daysNum) === 7 ? 'selected' : ''}>7 ngày</option>
-                            <option value="14" ${Number(drug.daysNum) === 14 ? 'selected' : ''}>14 ngày</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label class="form-label">Số lượng tự tính</label>
-                          <input type="text" class="input-control" value="${escapeHtml(drug.quantity)}" readonly style="background:#EAF3F1;font-weight:800;color:var(--primary);" />
-                        </div>
-
-                        <div class="col-span-3">
-                          <label class="form-label">Hướng dẫn sử dụng</label>
-                          <input type="text" class="input-control drug-field-instruction" data-uid="${drug.uid}" value="${escapeHtml(drug.instruction)}" />
-                        </div>
-                      </div>
+                  `
+                  : `
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                      <label class="pk-null-label" for="pk-input-lydo">Lý do vào viện</label>
+                      <button type="button" class="btn btn-ghost btn-sm" id="pk-btn-clear-lydo">Đặt lại null</button>
                     </div>
-                  `;
-                })
-                .join('')}
+                    <input
+                      type="text"
+                      id="pk-input-lydo"
+                      class="input-control"
+                      value="${escapeHtml(state.session.lyDoVaoVien)}"
+                      placeholder="Nhập lý do vào viện..."
+                    />
+                  `
+              }
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
-              <button type="button" class="btn btn-soft" id="btn-add-drug">
-                ${ICONS.plus}
-                <span>Thêm thuốc</span>
-              </button>
-              <button type="button" class="btn btn-primary" id="btn-check-safety-left">
-                ${ICONS.shieldCheck}
-                <span>Kiểm tra an toàn</span>
-              </button>
+            <!-- Quá trình bệnh lý (bệnh sử) -->
+            <div class="pk-null-frame">
+              ${
+                state.session.quaTrinhBenhLy === null
+                  ? `
+                    <div class="pk-null-top">
+                      <div>
+                        <div class="pk-null-label">Quá trình bệnh lý (bệnh sử)</div>
+                        <div class="pk-null-placeholder">null — không có trong hội thoại</div>
+                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" id="pk-btn-add-benhsu">
+                        + Thêm bệnh sử
+                      </button>
+                    </div>
+                  `
+                  : `
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                      <label class="pk-null-label" for="pk-input-benhsu">Quá trình bệnh lý (bệnh sử)</label>
+                      <button type="button" class="btn btn-ghost btn-sm" id="pk-btn-clear-benhsu">Đặt lại null</button>
+                    </div>
+                    <textarea
+                      id="pk-input-benhsu"
+                      class="textarea-control"
+                      rows="2"
+                      placeholder="Nhập quá trình bệnh lý (bệnh sử)..."
+                    >${escapeHtml(state.session.quaTrinhBenhLy)}</textarea>
+                  `
+              }
             </div>
           </div>
         </div>
 
-        <!-- CỘT PHẢI: LÁ CHẮN AN TOÀN XÁC ĐỊNH (DETERMINISTIC SAFETY ENGINE) -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">
-                <span style="color:var(--primary);display:flex;">${ICONS.shieldCheck}</span>
-                <span>Lá chắn an toàn xác định</span>
-              </div>
-              <div class="card-subtitle">Deterministic Safety Engine · Rà soát 3 cấp độ</div>
-            </div>
-            ${isChecked ? '<span class="badge badge-green">Đã kiểm tra</span>' : '<span class="badge badge-blue">Chờ kiểm tra</span>'}
+        <!-- MỤC III: Tiền sử bệnh, dị ứng & thuốc đang dùng (Lưới 2x2) -->
+        <div class="pk-section-block">
+          <div class="pk-sec-header">
+            <span class="pk-roman-badge">III</span>
+            <span class="pk-sec-title">Tiền sử bệnh, dị ứng & thuốc đang dùng</span>
           </div>
-          <div class="card-body">
-            <!-- Hộp công thức tính liều xác định theo Cân nặng & eGFR -->
-            <div class="formula-engine-box">
-              <div style="font-size:12px;font-weight:800;color:var(--text-primary);margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;">
-                <span>Công thức tính liều theo Cân nặng & Chức năng thận</span>
-                <span class="code-pill">Rule-Based Engine</span>
-              </div>
-              <div class="formula-row">
-                <span style="color:var(--text-secondary);">Thông số bệnh nhân:</span>
-                <span class="formula-mono">W = ${escapeHtml(p.weight)} · eGFR = ${escapeHtml(p.egfr)}</span>
-              </div>
-              <div class="formula-row">
-                <span style="color:var(--text-secondary);">Tổng liều ngày (${escapeHtml(safety.primaryDrug.name)}):</span>
-                <span class="formula-mono">${safety.dailyDoseMg} mg/ngày (${safety.mgPerKgDay} mg/kg/ngày)</span>
-              </div>
-              <div class="formula-row">
-                <span style="color:var(--text-secondary);">Ngưỡng dược thư chuẩn:</span>
-                <span style="font-size:12px;font-weight:600;color:var(--badge-green-text);">
-                  ${escapeHtml(safety.catalogMeta.recommendedMgPerKgDay)} · eGFR ≥ ${safety.catalogMeta.maxRenalThresholdEgfr}
-                </span>
-              </div>
-            </div>
 
-            ${
-              !isChecked
-                ? `
-                  <div style="text-align:center;padding:24px 14px;border:1px dashed var(--border-strong);border-radius:12px;background:#FAFDFC;">
-                    <div style="font-weight:800;font-size:14.5px;margin-bottom:6px;">
-                      Chưa chạy Lá chắn an toàn 3 cấp độ
+          <div class="pk-grid-2x2">
+            ${subcardDefs
+              .map((scDef) => {
+                const items = hc[scDef.key] || [];
+                return `
+                  <div class="pk-subcard">
+                    <div>
+                      <div class="pk-subcard-head">
+                        <span class="pk-subcard-title">${escapeHtml(scDef.title)}</span>
+                        <span class="pk-count-pill ${scDef.dangerBadge ? 'danger' : ''}">${items.length}</span>
+                      </div>
+
+                      <div class="pk-subcard-items">
+                        ${items
+                          .map(
+                            (it) => `
+                          <div class="pk-item-entry">
+                            <div class="pk-item-input-row">
+                              <input
+                                type="text"
+                                class="input-control pk-hc-item-input"
+                                data-card-key="${scDef.key}"
+                                data-uid="${it.uid}"
+                                value="${escapeHtml(it.text)}"
+                                placeholder="Nhập nội dung..."
+                              />
+                              <button
+                                type="button"
+                                class="pk-remove-x pk-hc-remove-btn"
+                                data-card-key="${scDef.key}"
+                                data-uid="${it.uid}"
+                                title="Xóa mục này"
+                              >×</button>
+                            </div>
+                            ${renderUttWarningBox(it.utt)}
+                          </div>
+                        `
+                          )
+                          .join('')}
+                      </div>
                     </div>
-                    <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:16px;line-height:1.5;">
-                      Bấm nút dưới đây để kiểm tra đồng thời dị ứng chéo nhóm Beta-lactam/Penicillin, tương tác thuốc và ngưỡng thanh thải thận (${escapeHtml(p.egfr)}).
-                    </p>
-                    <button type="button" class="btn btn-primary btn-lg btn-full" id="btn-trigger-shield-right">
-                      ${ICONS.shieldCheck}
-                      <span>Kiểm tra an toàn</span>
-                    </button>
+
+                    <div>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm pk-hc-add-btn"
+                        data-card-key="${scDef.key}"
+                      >
+                        + Thêm mục thủ công
+                      </button>
+                    </div>
                   </div>
-                `
-                : renderThreeTierWarningsHtml(safety)
-            }
+                `;
+              })
+              .join('')}
           </div>
+        </div>
+
+        <!-- MỤC IV: Chẩn đoán sơ bộ — ICD-10 -->
+        <div class="pk-section-block">
+          <div class="pk-sec-header">
+            <span class="pk-roman-badge">IV</span>
+            <span class="pk-sec-title">Chẩn đoán sơ bộ — ICD-10</span>
+          </div>
+
+          <div>
+            <label class="form-label" for="pk-icd-text-input">Mã ICD-10 gợi ý (cách nhau bằng dấu phẩy)</label>
+            <input
+              type="text"
+              id="pk-icd-text-input"
+              class="input-control"
+              value="${escapeHtml(state.session.icdInput)}"
+              placeholder="Ví dụ: J20.9"
+            />
+            <div class="pk-icd-chips-row" id="pk-icd-chips-container">
+              ${icdChips
+                .map((code) => `<span class="pk-icd-blue-chip">${escapeHtml(code)}</span>`)
+                .join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- MỤC V: Mục đặc thù chuyên khoa -->
+        <div class="pk-section-block">
+          <div class="pk-sec-header">
+            <span class="pk-roman-badge">V</span>
+            <span class="pk-sec-title">Mục đặc thù chuyên khoa — ${escapeHtml(currentTpl.specialtyName)}</span>
+          </div>
+
+          <div class="pk-grid-2x2">
+            <!-- Card 1: Ăn, ngủ, đại tiểu tiện -->
+            <div class="pk-specialty-card">
+              <div class="pk-subcard-title">Ăn, ngủ, đại tiểu tiện</div>
+              <div class="pk-specialty-sub">Mô tả tình trạng ăn uống, giấc ngủ, đại tiểu tiện</div>
+              <textarea
+                id="pk-spec-eat-sleep"
+                class="textarea-control"
+                rows="2"
+              >${escapeHtml(sf.eatSleep.text)}</textarea>
+              ${renderUttWarningBox(sf.eatSleep.utt)}
+            </div>
+
+            <!-- Card 2: Quản lý bệnh mạn tính -->
+            <div class="pk-specialty-card">
+              <div class="pk-subcard-title">Quản lý bệnh mạn tính</div>
+              <div class="pk-specialty-sub">Thuốc, chế độ theo dõi bệnh mạn tính hiện tại</div>
+              <textarea
+                id="pk-spec-chronic"
+                class="textarea-control"
+                rows="2"
+              >${escapeHtml(sf.chronicMgmt.text)}</textarea>
+              ${renderUttWarningBox(sf.chronicMgmt.utt)}
+            </div>
+          </div>
+        </div>
+
+        <!-- Nút Lưu bệnh án căn phải -->
+        <div style="display:flex;justify-content:flex-end;padding-top:14px;border-top:1px solid var(--border);">
+          <button type="button" class="btn btn-primary" id="pk-btn-save-emr">
+            Lưu bệnh án
+          </button>
         </div>
       </div>
     `;
 
-    // Thanh footer Bước 3
-    let footerLockHtml = '';
-    let lockConfirmBtn = false;
-
-    if (!isChecked) {
-      lockConfirmBtn = true;
-      footerLockHtml = `
-        <div class="footer-lock-warning" style="background:var(--warning-surface);border-color:var(--warning-border);color:var(--badge-yellow-text);">
-          ${ICONS.lock}
-          <span>Yêu cầu kích hoạt "Kiểm tra an toàn" trước khi ký xác nhận đơn thuốc</span>
-        </div>
-      `;
-    } else if (!safety.tier3Resolved) {
-      lockConfirmBtn = true;
-      footerLockHtml = `
-        <div class="footer-lock-warning">
-          ${ICONS.lock}
-          <span>Chặn cứng mềm Cấp 3: Bắt buộc Đổi thuốc hoặc Ký số Giải trình Ghi đè để mở khóa đơn</span>
-        </div>
-      `;
-    } else {
-      lockConfirmBtn = false;
-      footerLockHtml = `
-        <div class="footer-unlock-ok">
-          ${ICONS.check}
-          <span>Lá chắn an toàn hợp lệ · Đã mở khóa ký xác nhận đơn thuốc</span>
-        </div>
-      `;
-    }
-
     footerEl.innerHTML = `
-      <button type="button" class="btn btn-secondary" id="step3-back-record">← Quay lại bệnh án Bộ Y tế</button>
-      ${footerLockHtml}
-      <button type="button" class="btn btn-primary btn-lg" id="step3-confirm-rx" ${lockConfirmBtn ? 'disabled' : ''}>
-        ${ICONS.check}
-        <span>Xác nhận đơn</span>
-      </button>
+      <button type="button" class="btn btn-secondary" id="pk-step2-prev">← Bước trước</button>
+      <button type="button" class="btn btn-primary btn-lg" id="pk-step2-next">Tiếp tục →</button>
     `;
 
     bindSharedSessionHeaderEvents(root);
 
-    document.getElementById('btn-back-edit-icd').addEventListener('click', () => navigateTo('session-step-2'));
-    document.getElementById('step3-back-record').addEventListener('click', () => navigateTo('session-step-2'));
-
-    // Chọn nhanh thuốc mẫu (Amoxicillin 500mg / Azithromycin 500mg / Paracetamol 500mg)
-    root.querySelectorAll('[data-quick-drug]').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        const cat = DATA.drugCatalog.find((c) => c.name === pill.dataset.quickDrug);
-        if (cat && state.session.drugs[0]) {
-          const d = state.session.drugs[0];
-          d.name = cat.name;
-          d.strength = cat.strength;
-          d.strengthMg = cat.strengthMg;
-          d.doseUnitCount = cat.doseUnitCount;
-          d.route = cat.route;
-          d.freqNum = cat.freqNum;
-          d.daysNum = cat.daysNum;
-          d.instruction = cat.instruction;
-          recalculateDrugQuantity(d);
-          state.session.tier3OverrideReason = '';
-          state.session.tier2OverrideReason = '';
-          state.session.tier2AutoAdjusted = false;
-          state.session.shieldChecked = true;
-          renderSessionStep3(root, footerEl);
-        }
-      });
+    // Đổi Mẫu bệnh án
+    document.getElementById('pk-step2-template-select').addEventListener('change', (e) => {
+      state.session.templateId = e.target.value;
+      renderSessionStep2(root, footerEl);
     });
 
-    // Form thuốc thay đổi
-    root.querySelectorAll('.drug-field-name').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(sel.dataset.uid));
-        const cat = DATA.drugCatalog.find((c) => c.name === sel.value);
-        if (drug && cat) {
-          drug.name = cat.name;
-          drug.strength = cat.strength;
-          drug.strengthMg = cat.strengthMg;
-          drug.doseUnitCount = cat.doseUnitCount;
-          drug.route = cat.route;
-          drug.freqNum = cat.freqNum;
-          drug.daysNum = cat.daysNum;
-          drug.instruction = cat.instruction;
-          recalculateDrugQuantity(drug);
-          state.session.tier3OverrideReason = '';
-          renderSessionStep3(root, footerEl);
-        }
-      });
+    // Mục I inputs (cập nhật trực tiếp không gây mất focus)
+    document.getElementById('pk-demo-age').addEventListener('input', (e) => {
+      state.session.demographics.age = e.target.value;
+    });
+    document.getElementById('pk-demo-gender').addEventListener('change', (e) => {
+      state.session.demographics.gender = e.target.value;
+    });
+    document.getElementById('pk-demo-weight').addEventListener('input', (e) => {
+      state.session.demographics.weight = e.target.value;
+    });
+    document.getElementById('pk-demo-creatinine').addEventListener('input', (e) => {
+      state.session.demographics.creatinine = e.target.value;
     });
 
-    root.querySelectorAll('.drug-field-strength').forEach((inp) => {
+    // Mục II: Thêm lý do vào viện / Thêm bệnh sử
+    const addLydoBtn = document.getElementById('pk-btn-add-lydo');
+    if (addLydoBtn) {
+      addLydoBtn.addEventListener('click', () => {
+        state.session.lyDoVaoVien = '';
+        renderSessionStep2(root, footerEl);
+        const inp = document.getElementById('pk-input-lydo');
+        if (inp) inp.focus();
+      });
+    }
+
+    const clearLydoBtn = document.getElementById('pk-btn-clear-lydo');
+    if (clearLydoBtn) {
+      clearLydoBtn.addEventListener('click', () => {
+        state.session.lyDoVaoVien = null;
+        renderSessionStep2(root, footerEl);
+      });
+    }
+
+    const inputLydo = document.getElementById('pk-input-lydo');
+    if (inputLydo) {
+      inputLydo.addEventListener('input', () => {
+        state.session.lyDoVaoVien = inputLydo.value;
+      });
+    }
+
+    const addBenhsuBtn = document.getElementById('pk-btn-add-benhsu');
+    if (addBenhsuBtn) {
+      addBenhsuBtn.addEventListener('click', () => {
+        state.session.quaTrinhBenhLy = '';
+        renderSessionStep2(root, footerEl);
+        const inp = document.getElementById('pk-input-benhsu');
+        if (inp) inp.focus();
+      });
+    }
+
+    const clearBenhsuBtn = document.getElementById('pk-btn-clear-benhsu');
+    if (clearBenhsuBtn) {
+      clearBenhsuBtn.addEventListener('click', () => {
+        state.session.quaTrinhBenhLy = null;
+        renderSessionStep2(root, footerEl);
+      });
+    }
+
+    const inputBenhsu = document.getElementById('pk-input-benhsu');
+    if (inputBenhsu) {
+      inputBenhsu.addEventListener('input', () => {
+        state.session.quaTrinhBenhLy = inputBenhsu.value;
+      });
+    }
+
+    // Mục III: Sửa, xóa, thêm mục thủ công trong 4 card con
+    root.querySelectorAll('.pk-hc-item-input').forEach((inp) => {
       inp.addEventListener('input', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(inp.dataset.uid));
-        if (drug) drug.strength = inp.value;
+        const key = inp.dataset.cardKey;
+        const uid = Number(inp.dataset.uid);
+        const found = (state.session.historyCards[key] || []).find((x) => x.uid === uid);
+        if (found) found.text = inp.value;
       });
     });
 
-    root.querySelectorAll('.drug-field-dose').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(sel.dataset.uid));
-        if (drug) {
-          drug.doseUnitCount = Number(sel.value);
-          recalculateDrugQuantity(drug);
-          renderSessionStep3(root, footerEl);
-        }
-      });
-    });
-
-    root.querySelectorAll('.drug-field-route').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(sel.dataset.uid));
-        if (drug) drug.route = sel.value;
-      });
-    });
-
-    root.querySelectorAll('.drug-field-freq').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(sel.dataset.uid));
-        if (drug) {
-          drug.freqNum = Number(sel.value);
-          recalculateDrugQuantity(drug);
-          renderSessionStep3(root, footerEl);
-        }
-      });
-    });
-
-    root.querySelectorAll('.drug-field-days').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(sel.dataset.uid));
-        if (drug) {
-          drug.daysNum = Number(sel.value);
-          recalculateDrugQuantity(drug);
-          renderSessionStep3(root, footerEl);
-        }
-      });
-    });
-
-    root.querySelectorAll('.drug-field-instruction').forEach((inp) => {
-      inp.addEventListener('input', () => {
-        const drug = state.session.drugs.find((d) => d.uid === Number(inp.dataset.uid));
-        if (drug) drug.instruction = inp.value;
-      });
-    });
-
-    document.getElementById('btn-add-drug').addEventListener('click', () => {
-      const cat = DATA.drugCatalog[3]; // Paracetamol
-      state.session.drugs.push({
-        uid: Date.now() + Math.floor(Math.random() * 999),
-        name: cat.name,
-        strength: cat.strength,
-        strengthMg: cat.strengthMg,
-        doseUnitCount: cat.doseUnitCount,
-        route: cat.route,
-        freqNum: cat.freqNum,
-        daysNum: cat.daysNum,
-        quantity: '9 viên',
-        instruction: cat.instruction
-      });
-      renderSessionStep3(root, footerEl);
-      showToast('Đã thêm thuốc mới vào đơn.', 'success');
-    });
-
-    root.querySelectorAll('.btn-remove-drug').forEach((btn) => {
+    root.querySelectorAll('.pk-hc-remove-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.session.drugs = state.session.drugs.filter((d) => d.uid !== Number(btn.dataset.uid));
-        renderSessionStep3(root, footerEl);
+        const key = btn.dataset.cardKey;
+        const uid = Number(btn.dataset.uid);
+        state.session.historyCards[key] = (state.session.historyCards[key] || []).filter(
+          (x) => x.uid !== uid
+        );
+        renderSessionStep2(root, footerEl);
       });
     });
 
-    // Chạy Kiểm tra an toàn
-    const runCheck = () => {
-      state.session.shieldChecked = true;
-      renderSessionStep3(root, footerEl);
-      const ev = evaluateDeterministicSafety();
-      if (!ev.tier3Resolved) {
-        showToast('Cảnh báo Cấp 3 (Đỏ): Phát hiện dị ứng chéo nhóm Beta-lactam/Penicillin!', 'danger');
-      } else {
-        showToast('Đã hoàn tất kiểm tra Lá chắn an toàn xác định 3 cấp độ.', 'success');
+    root.querySelectorAll('.pk-hc-add-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cardKey;
+        const newItem = { uid: nextUid(), text: '', utt: null };
+        state.session.historyCards[key].push(newItem);
+        renderSessionStep2(root, footerEl);
+        const addedInp = root.querySelector(`.pk-hc-item-input[data-uid="${newItem.uid}"]`);
+        if (addedInp) addedInp.focus();
+      });
+    });
+
+    // Mục IV: ICD-10 chips cập nhật trực tiếp
+    const icdInp = document.getElementById('pk-icd-text-input');
+    icdInp.addEventListener('input', () => {
+      state.session.icdInput = icdInp.value;
+      const chipsWrap = document.getElementById('pk-icd-chips-container');
+      if (chipsWrap) {
+        const chips = getIcdChipsArray(state.session.icdInput);
+        chipsWrap.innerHTML = chips
+          .map((c) => `<span class="pk-icd-blue-chip">${escapeHtml(c)}</span>`)
+          .join('');
       }
-    };
+    });
 
-    document.getElementById('btn-check-safety-left').addEventListener('click', runCheck);
-    const btnRight = document.getElementById('btn-trigger-shield-right');
-    if (btnRight) btnRight.addEventListener('click', runCheck);
+    // Mục V: Textareas
+    document.getElementById('pk-spec-eat-sleep').addEventListener('input', (e) => {
+      state.session.specialtyFields.eatSleep.text = e.target.value;
+    });
+    document.getElementById('pk-spec-chronic').addEventListener('input', (e) => {
+      state.session.specialtyFields.chronicMgmt.text = e.target.value;
+    });
 
-    // CẤP 3: Nút Đổi thuốc ngay -> chuyển sang Azithromycin 500mg + ghi Audit Log
-    const switchAzithBtn = document.getElementById('btn-tier3-switch-drug');
-    if (switchAzithBtn) {
-      switchAzithBtn.addEventListener('click', () => {
-        const alt = DATA.drugCatalog.find((c) => c.name === 'Azithromycin');
-        state.session.drugs.forEach((d) => {
-          if (d.name.toLowerCase().includes('amoxicillin') && alt) {
-            d.name = alt.name;
-            d.strength = alt.strength;
-            d.strengthMg = alt.strengthMg;
-            d.doseUnitCount = alt.doseUnitCount;
-            d.route = alt.route;
-            d.freqNum = alt.freqNum;
-            d.daysNum = alt.daysNum;
-            d.instruction = alt.instruction;
-            recalculateDrugQuantity(d);
-          }
-        });
-        state.session.tier3OverrideReason = '';
+    // Nút Lưu bệnh án
+    document.getElementById('pk-btn-save-emr').addEventListener('click', () => {
+      state.session.step2Completed = true;
+      const crclVal = computeCockcroftGaultCrCl().toFixed(2);
+      showToast(
+        `Đã lưu ${currentTpl.label} (${currentTpl.id}) · CrCl ước tính: ${crclVal} mL/phút.`,
+        'success'
+      );
+      renderSessionStep2(root, footerEl);
+    });
 
-        appendImmutableAuditLog({
-          alertLevel: 'Cấp 3 · Nghiêm trọng',
-          levelBadge: 'badge-red',
-          alertType: 'Dị ứng chéo Penicillin (Amoxicillin 500mg)',
-          action: 'Đã chặn & đổi thuốc',
-          actionBadge: 'badge-green',
-          reason: 'Tiếp nhận cảnh báo Cấp 3 và chuyển sang Azithromycin 500mg (nhóm Macrolid) theo Phác đồ Bộ Y tế.'
-        });
-
-        renderSessionStep3(root, footerEl);
-        showToast('Đã đổi sang Azithromycin 500mg và lưu sự kiện vào Nhật ký kiểm toán.', 'success');
-      });
-    }
-
-    // CẤP 3: Nút Ghi đè & Giải trình
-    const overrideTier3Btn = document.getElementById('btn-tier3-override');
-    if (overrideTier3Btn) {
-      overrideTier3Btn.addEventListener('click', () => {
-        openOverrideJustificationModal({
-          tierNum: 3,
-          alertTitle: 'Cấp 3 · Dị ứng chéo nhóm Penicillin (Amoxicillin 500mg)',
-          root,
-          footerEl
-        });
-      });
-    }
-
-    // CẤP 2: Chỉnh liều tự động
-    const autoDoseBtn = document.getElementById('btn-tier2-auto-dose');
-    if (autoDoseBtn) {
-      autoDoseBtn.addEventListener('click', () => {
-        if (state.session.drugs[0]) {
-          const d = state.session.drugs[0];
-          if (d.freqNum > 2) d.freqNum = 2;
-          d.instruction = `${d.instruction} · Ngưng viên thuốc chưa rõ nhãn đã uống tại nhà`;
-          recalculateDrugQuantity(d);
-        }
-        state.session.tier2AutoAdjusted = true;
-        renderSessionStep3(root, footerEl);
-        showToast('Đã tự động hiệu chỉnh liều an toàn và cập nhật hướng dẫn tránh trùng thuốc.', 'success');
-      });
-    }
-
-    // CẤP 2: Ghi đè & Giải trình
-    const overrideTier2Btn = document.getElementById('btn-tier2-override');
-    if (overrideTier2Btn) {
-      overrideTier2Btn.addEventListener('click', () => {
-        openOverrideJustificationModal({
-          tierNum: 2,
-          alertTitle: safety.isLowEgfrHighDose
-            ? `Cấp 2 · Hiệu chỉnh liều theo độ thanh thải thận (${p.egfr})`
-            : 'Cấp 2 · Kiểm tra liều & Tương tác thuốc đang dùng tại nhà',
-          root,
-          footerEl
-        });
-      });
-    }
-
-    // Nút Xác nhận đơn
-    const confirmRxBtn = document.getElementById('step3-confirm-rx');
-    if (confirmRxBtn) {
-      confirmRxBtn.addEventListener('click', () => {
-        state.session.prescriptionConfirmed = true;
-        state.session.status = 'Hoàn tất';
-
-        const summaryStr = state.session.drugs
-          .map((d) => `${d.name} ${d.strength} (${d.quantity})`)
-          .join(', ');
-
-        const existingRx = DATA.prescriptions.find((rx) => rx.patientId === state.session.patientId && rx.id === 'DT-0008');
-        if (existingRx) {
-          existingRx.status = 'Đã xác nhận';
-          existingRx.shieldStatus = 'Đã rà soát';
-          existingRx.itemsSummary = summaryStr;
-        } else {
-          DATA.prescriptions.unshift({
-            id: `DT-000${DATA.prescriptions.length + 1}`,
-            patientId: p.id,
-            patientName: p.name,
-            date: '21/12/2026',
-            dateGroup: 'today',
-            doctorSession: `${DATA.doctor.name} · PK-109`,
-            status: 'Đã xác nhận',
-            shieldStatus: 'Đã rà soát',
-            itemsSummary: summaryStr
-          });
-        }
-
-        const recent = DATA.recentSessions.find((s) => s.patientId === state.session.patientId);
-        if (recent) recent.status = 'Hoàn tất';
-
-        renderSessionStep3(root, footerEl);
-        showToast('Đã ký xác nhận đơn thuốc an toàn và tự động hủy tệp ghi âm tạm trên RAM!', 'success');
-      });
-    }
+    // Footer điều hướng
+    document.getElementById('pk-step2-prev').addEventListener('click', () => {
+      navigateTo('session-step-1');
+    });
+    document.getElementById('pk-step2-next').addEventListener('click', () => {
+      state.session.step2Completed = true;
+      navigateTo('session-step-3');
+    });
   }
 
-  function renderThreeTierWarningsHtml(safety) {
-    const p = safety.patient;
+  // =========================================================================
+  // BƯỚC 3 — KÊ ĐƠN & RÀ SOÁT (#session-step-3)
+  // =========================================================================
+  function computeEachDoseDisplay(dailyDoseMg, timesPerDay) {
+    const d = Number(dailyDoseMg) || 0;
+    const t = Number(timesPerDay) || 1;
+    if (d <= 0 || t <= 0) return '0 mg';
+    const raw = d / t;
+    const formatted = Number.isInteger(raw) ? String(raw) : raw.toFixed(1).replace(/\.0$/, '');
+    return `${formatted} mg`;
+  }
+
+  function buildDynamicStep3Warnings(crclValue) {
+    const warnings = [];
+    const allergies = (state.session.historyCards.allergy || [])
+      .map((x) => x.text.trim())
+      .filter(Boolean);
+    const meds = (state.session.historyCards.currentMeds || [])
+      .map((x) => x.text.trim())
+      .filter(Boolean);
+    const rxList = state.session.rxItems || [];
+
+    const hasWarfarin = meds.some((m) => m.toLowerCase().includes('warfarin'));
+    const hasLosartan = meds.some((m) => m.toLowerCase().includes('losartan'));
+    const hasPenicillinAllergy = allergies.some((a) => a.toLowerCase().includes('penicillin'));
+
+    rxList.forEach((rx) => {
+      const ingLower = (rx.activeIngredient || rx.brandName || '').toLowerCase();
+      const brandLabel = rx.brandName || rx.activeIngredient || 'Thuốc kê đơn';
+
+      // Cảnh báo dị ứng Penicillin nếu kê Amoxicillin / Ampicillin
+      if (
+        hasPenicillinAllergy &&
+        (ingLower.includes('amoxicillin') || ingLower.includes('ampicillin') || ingLower.includes('penicillin'))
+      ) {
+        warnings.push({
+          id: 'ALR-9E31A40B77C1',
+          levelLabel: 'Cấp 3 · Cảnh báo đỏ',
+          badgeCls: 'badge-red',
+          title: 'Dị ứng chéo nhóm Penicillin',
+          body: `Bệnh nhân có tiền sử dị ứng Penicillin. Hoạt chất được kê (${brandLabel}) thuộc nhóm Beta-lactam/Penicillin có nguy cơ gây phản vệ.`,
+          recommendation: 'Khuyến nghị: Đổi sang kháng sinh nhóm Macrolid hoặc giải trình căn cứ lâm sàng nếu bắt buộc sử dụng.'
+        });
+      }
+
+      // Cảnh báo 1 chuẩn thiết kế: Warfarin + Paracetamol
+      if (hasWarfarin && ingLower.includes('paracetamol')) {
+        warnings.push({
+          id: 'ALR-D0B86EBE6017',
+          levelLabel: 'Cấp 2 · Cảnh báo',
+          badgeCls: 'badge-yellow',
+          title: 'Tương tác thuốc',
+          body: 'Warfarin + Paracetamol: dùng paracetamol liều cao (> 2 g/ngày) kéo dài nhiều ngày có thể làm tăng INR.',
+          recommendation:
+            'Khuyến nghị: Dùng paracetamol liều thấp nhất hiệu quả, ngắn ngày; theo dõi INR sau 3–5 ngày.'
+        });
+      }
+
+      // Cảnh báo tương tác Losartan + Ibuprofen (Kịch bản 1)
+      if (hasLosartan && ingLower.includes('ibuprofen')) {
+        warnings.push({
+          id: 'ALR-4B19C72E8810',
+          levelLabel: 'Cấp 2 · Cảnh báo',
+          badgeCls: 'badge-yellow',
+          title: 'Tương tác thuốc hạ áp & NSAID',
+          body: 'Losartan + Ibuprofen: nhóm NSAID có thể làm giảm tác dụng hạ huyết áp của Losartan và làm xấu đi chức năng thận.',
+          recommendation: 'Khuyến nghị: Ưu tiên đổi sang giảm đau nhóm khác và theo dõi huyết áp hằng ngày.'
+        });
+      }
+
+      // Cảnh báo 2 chuẩn thiết kế: Chỉnh liều theo chức năng thận khi CrCl < 30 mL/phút
+      if (crclValue > 0 && crclValue < 30) {
+        const drugTargetName = rx.activeIngredient || 'Paracetamol';
+        warnings.push({
+          id: ingLower.includes('paracetamol') ? 'ALR-6F29C4A19B08' : `ALR-RENAL-${rx.uid}`,
+          levelLabel: 'Cấp 2 · Cảnh báo',
+          badgeCls: 'badge-yellow',
+          title: 'Chỉnh liều theo chức năng thận',
+          body: `Suy giảm chức năng thận: CrCl ${crclValue.toFixed(2)} ml/phút < ngưỡng 30 ml/phút của ${drugTargetName}. Thuốc được kê: ${brandLabel}.`,
+          recommendation:
+            'Khuyến nghị: Giãn khoảng cách giữa các lần dùng thuốc tối thiểu 6–8 giờ và theo dõi sát chức năng thận.'
+        });
+      }
+    });
+
+    return warnings;
+  }
+
+  function renderStep3WarningsSectionHtml() {
+    const crclNum = computeCockcroftGaultCrCl();
+    const warnings = buildDynamicStep3Warnings(crclNum);
+    const unresolvedCount = warnings.filter((w) => !state.session.resolvedAlerts[w.id]).length;
+    const totalCount = warnings.length;
+
+    if (totalCount === 0) {
+      return `
+        <div class="pk-alerts-section-head">
+          <div class="pk-alerts-section-title">0 cảnh báo cần xem xét</div>
+          <span class="badge badge-green">An toàn</span>
+        </div>
+        <div class="card" style="padding:18px 20px;color:var(--badge-green-text);background:var(--mint-soft);font-weight:600;">
+          ✓ Không phát hiện cảnh báo tương tác thuốc hoặc quá ngưỡng chức năng thận trên đơn thuốc hiện tại.
+        </div>
+      `;
+    }
+
     return `
-      <div class="tier-cards-stack">
-        <!-- CẤP 3 (ĐỎ — CHẶN CỨNG MỀM · NGHIÊM TRỌNG) -->
-        ${
-          safety.tier3Triggered
-            ? `
-              <div class="tier-alert-card ${safety.tier3Resolved ? 'tier-resolved' : 'tier-3'}">
-                <div class="tier-card-top">
-                  <strong style="font-size:13.5px;color:${safety.tier3Resolved ? 'var(--badge-green-text)' : 'var(--badge-red-text)'};">
-                    Cấp 3 · Dị ứng chéo Penicillin
-                  </strong>
+      <div class="pk-alerts-section-head">
+        <div class="pk-alerts-section-title">${totalCount} cảnh báo cần xem xét</div>
+        <span class="badge badge-yellow">${totalCount} Cảnh báo</span>
+      </div>
+
+      <div class="pk-alerts-stack">
+        ${warnings
+          .map((w) => {
+            const resolvedReason = state.session.resolvedAlerts[w.id];
+            const isResolved = Boolean(resolvedReason);
+            return `
+              <div class="pk-warning-card ${isResolved ? 'is-resolved' : ''}">
+                <div class="pk-warning-top">
+                  <div class="pk-warning-top-left">
+                    <span class="badge ${w.badgeCls}">${escapeHtml(w.levelLabel)}</span>
+                    <span class="pk-warning-title">${escapeHtml(w.title)}</span>
+                  </div>
                   ${
-                    safety.tier3Resolved
-                      ? renderBadge('Ghi đè có giải trình')
-                      : '<span class="badge badge-red">Chặn cứng mềm · Nghiêm trọng</span>'
+                    isResolved
+                      ? '<span class="badge badge-green">Đã xử lý · Đã ghi Audit Log</span>'
+                      : '<span class="pk-warning-status-muted">Chưa xử lý</span>'
                   }
                 </div>
-                <div style="font-size:13px;color:var(--text-primary);line-height:1.5;">
-                  Hồ sơ ghi nhận dị ứng Penicillin. Amoxicillin thuộc nhóm Beta-lactam/Penicillin.
-                </div>
+
+                <div class="pk-warning-body">${escapeHtml(w.body)}</div>
                 ${
-                  state.session.tier3OverrideReason
+                  w.recommendation
+                    ? `<div class="pk-warning-rec">${escapeHtml(w.recommendation)}</div>`
+                    : ''
+                }
+
+                ${
+                  isResolved
                     ? `
-                      <div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:var(--warning-surface);border:1px solid var(--warning-border);font-size:12px;color:#92400E;">
-                        <strong>Giải trình đã ký số (${escapeHtml(DATA.doctor.name)}):</strong> ${escapeHtml(state.session.tier3OverrideReason)}
+                      <div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:var(--mint-soft);border:1px solid #C6DFD9;font-size:12.5px;color:var(--badge-green-text);">
+                        <strong>Giải trình của ${escapeHtml(DATA.doctor.name)}:</strong> ${escapeHtml(resolvedReason)}
                       </div>
                     `
                     : ''
                 }
-                <div class="tier-card-actions">
-                  <button type="button" class="btn btn-primary btn-sm" id="btn-tier3-switch-drug">
-                    Đổi thuốc ngay (Azithromycin)
-                  </button>
-                  <button type="button" class="btn btn-danger-outline btn-sm" id="btn-tier3-override">
-                    Ghi đè & Giải trình
+
+                <div class="pk-warning-bottom">
+                  <span class="pk-alert-code-mono">${escapeHtml(w.id)}</span>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm pk-btn-handle-alert"
+                    data-alert-id="${escapeHtml(w.id)}"
+                  >
+                    ${isResolved ? 'Cập nhật giải trình' : 'Xem & xử lý'}
                   </button>
                 </div>
               </div>
-            `
-            : `
-              <div class="tier-alert-card tier-resolved">
-                <div class="tier-card-top">
-                  <strong style="font-size:13.5px;color:var(--badge-green-text);">Cấp 3 · Rà soát dị ứng chéo</strong>
-                  ${renderBadge('Đạt')}
-                </div>
-                <div style="font-size:12.5px;color:var(--text-secondary);">
-                  Hoạt chất <strong>${escapeHtml(safety.primaryDrug.name)}</strong> không thuộc nhóm Beta-lactam/Penicillin gây dị ứng cho bệnh nhân.
-                </div>
-              </div>
-            `
-        }
-
-        <!-- CẤP 2 (VÀNG — CẢNH BÁO · TRUNG BÌNH) -->
-        <div class="tier-alert-card ${safety.tier2Resolved ? 'tier-resolved' : 'tier-2'}">
-          <div class="tier-card-top">
-            <strong style="font-size:13.5px;color:${safety.tier2Resolved ? 'var(--badge-green-text)' : 'var(--badge-yellow-text)'};">
-              Cấp 2 · Kiểm tra liều / Tương tác thuốc
-            </strong>
-            ${
-              state.session.tier2AutoAdjusted
-                ? renderBadge('Đã hiệu chỉnh liều')
-                : state.session.tier2OverrideReason
-                ? renderBadge('Ghi đè có giải trình')
-                : '<span class="badge badge-yellow">Cảnh báo · Trung bình</span>'
-            }
-          </div>
-          <div style="font-size:12.5px;color:var(--text-primary);line-height:1.5;">
-            ${
-              safety.isLowEgfrHighDose
-                ? `Cảnh báo liều cao trên nền suy giảm chức năng thận (${escapeHtml(p.egfr)} < 50 mL/phút): Tổng liều ${safety.dailyDoseMg} mg/ngày cần hiệu chỉnh giảm tần suất.`
-                : 'Chưa rõ tên thuốc bệnh nhân đang dùng tại nhà (1 viên uống tối hôm trước). Cần rà soát tránh trùng lặp hoạt chất hoặc quá liều cộng dồn.'
-            }
-          </div>
-          ${
-            state.session.tier2OverrideReason
-              ? `
-                <div style="margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--warning-surface);border:1px solid var(--warning-border);font-size:12px;color:#92400E;">
-                  <strong>Giải trình đã ký số:</strong> ${escapeHtml(state.session.tier2OverrideReason)}
-                </div>
-              `
-              : ''
-          }
-          ${
-            !safety.tier2Resolved
-              ? `
-                <div class="tier-card-actions">
-                  <button type="button" class="btn btn-warning-outline btn-sm" id="btn-tier2-auto-dose">
-                    Chỉnh liều tự động
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-tier2-override">
-                    Ghi đè & Giải trình
-                  </button>
-                </div>
-              `
-              : ''
-          }
-        </div>
-
-        <!-- CẤP 1 (XANH — THÔNG TIN) -->
-        <div class="tier-alert-card tier-1">
-          <div class="tier-card-top">
-            <strong style="font-size:13.5px;color:var(--badge-green-text);">Cấp 1 · Hướng dẫn sử dụng</strong>
-            <span class="badge badge-green">Thông tin</span>
-          </div>
-          <div style="font-size:12.5px;color:var(--badge-green-text);line-height:1.5;">
-            Nên uống cùng hoặc ngay sau bữa ăn để giảm kích ứng tiêu hóa và duy trì nồng độ hấp thu ổn định.
-          </div>
-        </div>
+            `;
+          })
+          .join('')}
       </div>
     `;
   }
 
-  // Modal Giải trình Ghi đè bắt buộc kèm Xác thực chữ ký số bác sĩ & Ghi Audit Log
-  function openOverrideJustificationModal({ tierNum, alertTitle, root, footerEl }) {
+  function bindStep3WarningButtons(root, footerEl) {
+    const crclNum = computeCockcroftGaultCrCl();
+    const warnings = buildDynamicStep3Warnings(crclNum);
+    root.querySelectorAll('.pk-btn-handle-alert').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const w = warnings.find((x) => x.id === btn.dataset.alertId);
+        if (w) {
+          openOverrideJustificationModal({
+            warningObj: w,
+            root,
+            footerEl
+          });
+        }
+      });
+    });
+  }
+
+  function renderSessionStep3(root, footerEl) {
+    const allergies = (state.session.historyCards.allergy || [])
+      .map((x) => x.text.trim())
+      .filter(Boolean);
+    const currentMeds = (state.session.historyCards.currentMeds || [])
+      .map((x) => x.text.trim())
+      .filter(Boolean);
+
+    const crclNum = computeCockcroftGaultCrCl();
+    const crclFormatted = crclNum.toFixed(2);
+
+    root.innerHTML = `
+      ${renderSharedSessionHeader(3)}
+
+      <!-- Card tóm tắt bối cảnh bệnh nhân (nền xám rất nhạt) -->
+      <div class="pk-patient-context-card">
+        <div class="pk-ctx-group">
+          <span>Dị ứng của bệnh nhân:</span>
+          ${
+            allergies.length > 0
+              ? allergies
+                  .map((al) => `<span class="pk-chip-allergy-warn">⚠ ${escapeHtml(al)}</span>`)
+                  .join('')
+              : '<span class="pk-chip-med-gray">Không ghi nhận</span>'
+          }
+        </div>
+
+        <div class="pk-ctx-group">
+          <span>Thuốc đang dùng:</span>
+          ${
+            currentMeds.length > 0
+              ? currentMeds
+                  .map((m) => `<span class="pk-chip-med-gray">${escapeHtml(m)}</span>`)
+                  .join('')
+              : '<span class="pk-chip-med-gray">Không có</span>'
+          }
+        </div>
+      </div>
+
+      <!-- Card nhập đơn thuốc -->
+      <div class="pk-rx-card">
+        <div class="pk-rx-table-rows">
+          ${state.session.rxItems
+            .map((rx, index) => {
+              const eachStr = computeEachDoseDisplay(rx.dailyDoseMg, rx.timesPerDay);
+              return `
+                <div class="pk-rx-row" data-rx-uid="${rx.uid}">
+                  <div class="pk-rx-num-circle">
+                    <span>${index + 1}</span>
+                  </div>
+
+                  <div>
+                    <label class="form-label">Biệt dược / tên thuốc</label>
+                    <input
+                      type="text"
+                      class="input-control pk-rx-brand"
+                      data-uid="${rx.uid}"
+                      value="${escapeHtml(rx.brandName)}"
+                      placeholder="Ví dụ: Paracetamol 500mg"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="form-label">Hoạt chất</label>
+                    <input
+                      type="text"
+                      class="input-control pk-rx-ingredient"
+                      data-uid="${rx.uid}"
+                      value="${escapeHtml(rx.activeIngredient)}"
+                      placeholder="Ví dụ: Paracetamol"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="form-label">Tổng liều (mg/ngày)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      class="input-control pk-rx-daily"
+                      data-uid="${rx.uid}"
+                      value="${escapeHtml(rx.dailyDoseMg)}"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="form-label">Lần/ngày</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="12"
+                      class="input-control pk-rx-times"
+                      data-uid="${rx.uid}"
+                      value="${escapeHtml(rx.timesPerDay)}"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="form-label">Mỗi lần</label>
+                    <div class="pk-each-dose-box" id="pk-each-dose-${rx.uid}">${escapeHtml(eachStr)}</div>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      class="pk-remove-x pk-rx-remove-btn"
+                      data-uid="${rx.uid}"
+                      title="Xóa thuốc"
+                    >×</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <div>
+          <button type="button" class="btn btn-secondary" id="pk-btn-add-rx-row">
+            + Thêm thuốc
+          </button>
+        </div>
+      </div>
+
+      <!-- Card Độ thanh thải creatinin -->
+      <div class="pk-crcl-card">
+        <div>
+          <div class="pk-crcl-label">Độ thanh thải creatinin</div>
+          <div class="pk-crcl-value-row">
+            <span class="pk-crcl-number" id="pk-crcl-display">${escapeHtml(crclFormatted)}</span>
+            <span class="pk-crcl-unit">mL/phút</span>
+          </div>
+        </div>
+        <span class="pk-crcl-tag">CrCl</span>
+      </div>
+
+      <!-- Khu vực Cảnh báo -->
+      <div id="pk-step3-warnings-mount">
+        ${renderStep3WarningsSectionHtml()}
+      </div>
+    `;
+
+    footerEl.innerHTML = `
+      <button type="button" class="btn btn-secondary" id="pk-step3-prev">← Bước trước</button>
+      <button type="button" class="btn btn-primary btn-lg" id="pk-step3-finish">
+        ${ICONS.check}
+        <span>Xác nhận & Lưu đơn</span>
+      </button>
+    `;
+
+    bindSharedSessionHeaderEvents(root);
+    bindStep3WarningButtons(root, footerEl);
+
+    const refreshWarningsMountOnly = () => {
+      const mount = document.getElementById('pk-step3-warnings-mount');
+      if (mount) {
+        mount.innerHTML = renderStep3WarningsSectionHtml();
+        bindStep3WarningButtons(root, footerEl);
+      }
+    };
+
+    root.querySelectorAll('.pk-rx-brand').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = state.session.rxItems.find((x) => x.uid === Number(inp.dataset.uid));
+        if (item) {
+          item.brandName = inp.value;
+          refreshWarningsMountOnly();
+        }
+      });
+    });
+
+    root.querySelectorAll('.pk-rx-ingredient').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = state.session.rxItems.find((x) => x.uid === Number(inp.dataset.uid));
+        if (item) {
+          item.activeIngredient = inp.value;
+          refreshWarningsMountOnly();
+        }
+      });
+    });
+
+    root.querySelectorAll('.pk-rx-daily').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const uid = Number(inp.dataset.uid);
+        const item = state.session.rxItems.find((x) => x.uid === uid);
+        if (item) {
+          item.dailyDoseMg = Number(inp.value) || 0;
+          const box = document.getElementById(`pk-each-dose-${uid}`);
+          if (box) box.textContent = computeEachDoseDisplay(item.dailyDoseMg, item.timesPerDay);
+          refreshWarningsMountOnly();
+        }
+      });
+    });
+
+    root.querySelectorAll('.pk-rx-times').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const uid = Number(inp.dataset.uid);
+        const item = state.session.rxItems.find((x) => x.uid === uid);
+        if (item) {
+          item.timesPerDay = Math.max(1, Number(inp.value) || 1);
+          const box = document.getElementById(`pk-each-dose-${uid}`);
+          if (box) box.textContent = computeEachDoseDisplay(item.dailyDoseMg, item.timesPerDay);
+          refreshWarningsMountOnly();
+        }
+      });
+    });
+
+    root.querySelectorAll('.pk-rx-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = Number(btn.dataset.uid);
+        state.session.rxItems = state.session.rxItems.filter((x) => x.uid !== uid);
+        renderSessionStep3(root, footerEl);
+      });
+    });
+
+    document.getElementById('pk-btn-add-rx-row').addEventListener('click', () => {
+      state.session.rxItems.push({
+        uid: nextUid(),
+        brandName: '',
+        activeIngredient: '',
+        dailyDoseMg: 500,
+        timesPerDay: 2
+      });
+      renderSessionStep3(root, footerEl);
+    });
+
+    document.getElementById('pk-step3-prev').addEventListener('click', () => {
+      navigateTo('session-step-2');
+    });
+
+    document.getElementById('pk-step3-finish').addEventListener('click', () => {
+      if (state.session.rxItems.length === 0) {
+        showToast('Vui lòng thêm ít nhất 1 thuốc vào đơn trước khi xác nhận.', 'warning');
+        return;
+      }
+      state.session.prescriptionConfirmed = true;
+      const p = state.session.patientId ? getPatientById(state.session.patientId) : null;
+      const summaryStr = state.session.rxItems
+        .map(
+          (r) =>
+            `${r.brandName || r.activeIngredient || 'Thuốc'} (${r.dailyDoseMg} mg/ngày chia ${r.timesPerDay} lần)`
+        )
+        .join(', ');
+
+      DATA.prescriptions.unshift({
+        id: `DT-000${DATA.prescriptions.length + 1}`,
+        patientId: p ? p.id : 'BN-MOI',
+        patientName: p ? p.name : `Bệnh nhân phiên mới (${state.session.demographics.age}t)`,
+        date: '23/12/2026',
+        dateGroup: 'today',
+        doctorSession: `${DATA.doctor.name} · CrCl ${crclFormatted}`,
+        status: 'Đã xác nhận',
+        shieldStatus: 'Đã rà soát',
+        itemsSummary: summaryStr
+      });
+
+      renderSessionStep3(root, footerEl);
+      showToast('Đã xác nhận và lưu đơn thuốc vào danh mục Quản lý Đơn thuốc!', 'success');
+    });
+  }
+
+  // Modal Giải trình Ghi đè cảnh báo (Xem & xử lý -> Ký số & Ghi vào Audit Log)
+  function openOverrideJustificationModal({ warningObj, root, footerEl }) {
     const modalRoot = document.getElementById('modal-root');
     modalRoot.classList.remove('hidden');
 
-    const currentReason = tierNum === 3 ? state.session.tier3OverrideReason : state.session.tier2OverrideReason;
+    const existingReason = state.session.resolvedAlerts[warningObj.id] || '';
+    const isTier3 = warningObj.badgeCls === 'badge-red';
 
     modalRoot.innerHTML = `
       <div class="backdrop-overlay" id="override-modal-backdrop">
         <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="override-modal-title">
           <div class="modal-header">
             <div>
-              <h3 class="modal-title" id="override-modal-title">Giải trình chuyên môn & Ghi đè cảnh báo</h3>
-              <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(alertTitle)}</div>
+              <h3 class="modal-title" id="override-modal-title">Xem & xử lý cảnh báo (${escapeHtml(warningObj.id)})</h3>
+              <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">
+                ${escapeHtml(warningObj.levelLabel)} · ${escapeHtml(warningObj.title)}
+              </div>
             </div>
             <button type="button" class="btn-ghost" id="close-override-x">${ICONS.x}</button>
           </div>
 
           <div class="modal-body">
+            <div style="padding:10px 12px;border-radius:9px;background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;font-size:12.5px;margin-bottom:14px;line-height:1.5;">
+              <strong>Nội dung cảnh báo:</strong> ${escapeHtml(warningObj.body)}
+            </div>
+
             <div class="form-group">
               <label class="form-label" for="override-preset-select">Chọn lý do chuyên môn chuẩn hóa</label>
               <select id="override-preset-select" class="select-control">
@@ -2600,16 +2379,15 @@
             </div>
 
             <div class="form-group" style="margin-bottom:0;">
-              <label class="form-label" for="override-custom-text">Chi tiết căn cứ lâm sàng (lưu bất biến vào Audit Log)</label>
+              <label class="form-label" for="override-custom-text">Chi tiết giải trình chuyên môn (lưu bất biến vào Audit Log)</label>
               <textarea
                 id="override-custom-text"
                 class="textarea-control"
                 rows="3"
-                placeholder="Ghi rõ lý do chuyên môn và phương án theo dõi bệnh nhân..."
-              >${escapeHtml(currentReason || DATA.overrideReasonPresets[0])}</textarea>
+                placeholder="Ghi rõ lý do chuyên môn và kế hoạch theo dõi (ví dụ: theo dõi INR sau 3–5 ngày)..."
+              >${escapeHtml(existingReason || DATA.overrideReasonPresets[0])}</textarea>
             </div>
 
-            <!-- Khung xác thực chữ ký số bác sĩ -->
             <div class="digital-sign-box">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                 <span style="font-size:12.5px;font-weight:800;color:var(--primary);display:flex;align-items:center;gap:6px;">
@@ -2621,17 +2399,17 @@
               <label style="display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-size:12.5px;color:var(--text-primary);font-weight:600;">
                 <input type="checkbox" id="digital-sign-confirm-cb" checked style="width:16px;height:16px;margin-top:2px;accent-color:var(--primary);" />
                 <span>
-                  Tôi, <strong>${escapeHtml(DATA.doctor.name)}</strong> (${escapeHtml(DATA.doctor.licenseCode)}), ký số xác nhận chịu trách nhiệm chuyên môn với quyết định ghi đè cảnh báo Cấp ${tierNum}.
+                  Tôi, <strong>${escapeHtml(DATA.doctor.name)}</strong> (${escapeHtml(DATA.doctor.licenseCode)}), ký số xác nhận chịu trách nhiệm chuyên môn với phương án xử lý cảnh báo <strong>${escapeHtml(warningObj.id)}</strong>.
                 </span>
               </label>
             </div>
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" id="btn-override-cancel">Hủy bỏ</button>
+            <button type="button" class="btn btn-secondary" id="btn-override-cancel">Đóng</button>
             <button type="button" class="btn btn-primary" id="btn-override-submit">
               ${ICONS.keySign}
-              <span>Ký số & Ghi Nhật ký kiểm toán</span>
+              <span>Xác nhận xử lý & Ghi Audit Log</span>
             </button>
           </div>
         </div>
@@ -2665,25 +2443,21 @@
       const reasonText = customTa.value.trim();
       const signed = document.getElementById('digital-sign-confirm-cb').checked;
 
-      if (reasonText.length < 8) {
+      if (reasonText.length < 6) {
         showToast('Vui lòng nhập đầy đủ lý do giải trình chuyên môn.', 'warning');
         return;
       }
       if (!signed) {
-        showToast('Bắt buộc tích xác thực chữ ký số bác sĩ CKI. Minh Anh trước khi ghi đè.', 'danger');
+        showToast('Bắt buộc tích xác thực chữ ký số bác sĩ trước khi lưu.', 'danger');
         return;
       }
 
-      if (tierNum === 3) {
-        state.session.tier3OverrideReason = reasonText;
-      } else {
-        state.session.tier2OverrideReason = reasonText;
-      }
+      state.session.resolvedAlerts[warningObj.id] = reasonText;
 
       const logEntry = appendImmutableAuditLog({
-        alertLevel: tierNum === 3 ? 'Cấp 3 · Nghiêm trọng' : 'Cấp 2 · Trung bình',
-        levelBadge: tierNum === 3 ? 'badge-red' : 'badge-yellow',
-        alertType: alertTitle.replace(/^Cấp \d · /, ''),
+        alertLevel: isTier3 ? 'Cấp 3 · Nghiêm trọng' : 'Cấp 2 · Trung bình',
+        levelBadge: isTier3 ? 'badge-red' : 'badge-yellow',
+        alertType: `${warningObj.title} (${warningObj.id})`,
         action: 'Ghi đè có giải trình',
         actionBadge: 'badge-yellow',
         reason: reasonText
@@ -2691,7 +2465,10 @@
 
       close();
       renderSessionStep3(root, footerEl);
-      showToast(`Đã ký số ghi đè và lưu bản ghi bất biến ${logEntry.id} (${logEntry.hash}) vào Nhật ký kiểm toán.`, 'warning');
+      showToast(
+        `Đã xử lý ${warningObj.id} và ghi bản ghi bất biến ${logEntry.id} (${logEntry.hash}) vào Nhật ký kiểm toán.`,
+        'success'
+      );
     });
   }
 
@@ -3764,7 +3541,7 @@
       btn.addEventListener('click', () => {
         const nav = btn.dataset.nav;
         if (nav === 'dashboard') navigateTo('dashboard');
-        else if (nav === 'session') navigateTo('queue');
+        else if (nav === 'session') navigateTo('session-step-1');
         else if (nav === 'patients') navigateTo('patients');
         else if (nav === 'records') navigateTo('records');
         else if (nav === 'prescriptions') navigateTo('prescriptions');
@@ -3781,7 +3558,7 @@
       }
     });
 
-    loadPatientIntoSession('BN-001', { ticketLabel: 'Ngoại tuyến' });
+    loadScenarioIntoSession('sc-penicillin-renal', false);
     updateAuditCountBadge();
 
     const initialHash = window.location.hash.replace(/^#/, '');

@@ -2399,3 +2399,810 @@ a:hover {
 @media (max-width: 900px) {
   .login-wrapper { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   11. LUỒNG PHIÊN KHÁM CHUẨN THAM CHIẾU (.pk-* SCOPED STYLES)
+   ========================================================================== */
+.pk-header-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pk-badge-square {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background-color: var(--mint-bg);
+  color: var(--primary);
+  font-weight: 800;
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(59, 115, 108, 0.16);
+}
+
+.pk-header-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.pk-header-patient-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+  margin-top: 1px;
+}
+
+.pk-header-patient-sub.has-patient {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.pk-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pk-patient-select {
+  min-width: 220px;
+  width: auto;
+}
+
+/* Stepper 3 thẻ bo góc ngang nhau */
+.pk-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pk-step-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  transition: all var(--transition);
+}
+
+.pk-step-card:hover {
+  border-color: var(--border-strong);
+  background-color: var(--mint-soft);
+}
+
+.pk-step-card.active {
+  background-color: #EAF3F1;
+  border: 1.5px solid #3B736C;
+}
+
+.pk-step-circle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background-color: #F1F5F9;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pk-step-card.active .pk-step-circle {
+  background-color: #3B736C;
+  color: #FFFFFF;
+}
+
+.pk-step-card.done .pk-step-circle {
+  background-color: #E6F4F1;
+  color: #1E6B5E;
+  font-weight: 800;
+}
+
+.pk-step-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.pk-step-card.active .pk-step-title,
+.pk-step-card.done .pk-step-title {
+  color: var(--text-primary);
+}
+
+/* Bước 1: Thanh công cụ & Khung kịch bản mẫu */
+.pk-toolbar-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.btn-record-red {
+  background-color: #DC2626;
+  color: #FFFFFF;
+  border-radius: var(--radius-md);
+  padding: 9.5px 16px;
+  font-weight: 700;
+  font-size: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: all var(--transition);
+  white-space: nowrap;
+}
+
+.btn-record-red:hover {
+  background-color: #B91C1C;
+}
+
+.btn-record-red.is-recording {
+  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.18);
+  animation: pulseRecord 1.5s infinite;
+}
+
+.pk-toolbar-select {
+  flex: 1;
+  min-width: 240px;
+}
+
+.pk-step1-main-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 36px 28px 30px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-hero-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 26px;
+}
+
+.pk-mic-circle {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background-color: #EAF3F1;
+  color: #3B736C;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.pk-hero-heading {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.pk-hero-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.pk-live-rec-strip {
+  max-width: 720px;
+  margin: 0 auto 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background-color: #FEF2F2;
+  border: 1px solid #FECACA;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.pk-scenarios-stack {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pk-scenario-card {
+  width: 100%;
+  text-align: left;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: all var(--transition);
+}
+
+.pk-scenario-card:hover {
+  border-color: var(--border-strong);
+  background-color: var(--mint-soft);
+}
+
+.pk-scenario-card.selected {
+  border-color: #3B736C;
+  background-color: #F4F9F8;
+  box-shadow: 0 0 0 1px rgba(59, 115, 108, 0.25);
+}
+
+.pk-scenario-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pk-scenario-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+/* Bước 2: Xác minh bệnh án */
+.pk-template-picker-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-emr-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-emr-main-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+
+.pk-code-banner {
+  background-color: #F8FAFC;
+  border: 1px dashed #CBD5E1;
+  border-radius: 9px;
+  padding: 9px 14px;
+  margin-bottom: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pk-code-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+  background-color: #E2E8F0;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
+.pk-section-block {
+  margin-bottom: 24px;
+}
+
+.pk-sec-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pk-roman-badge {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background-color: #EAF3F1;
+  color: #3B736C;
+  font-weight: 800;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pk-sec-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pk-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.pk-null-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pk-null-frame {
+  background-color: #F8FAFC;
+  border: 1px dashed #CBD5E1;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.pk-null-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pk-null-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pk-null-placeholder {
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.pk-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.pk-subcard {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 15px 16px;
+  background-color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.pk-subcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.pk-subcard-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pk-count-pill {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background-color: #F1F5F9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pk-count-pill.danger {
+  background-color: #FEE2E2;
+  color: #B91C1C;
+}
+
+.pk-subcard-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.pk-item-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pk-item-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pk-remove-x {
+  width: 32px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background-color: #FFFFFF;
+  color: var(--text-secondary);
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all var(--transition);
+}
+
+.pk-remove-x:hover {
+  background-color: #FEF2F2;
+  border-color: #FECACA;
+  color: #B91C1C;
+}
+
+/* Hộp cảnh báo vàng nét đứt (viền trái cam đậm) */
+.pk-utt-warning-box {
+  background-color: #FFFBEB;
+  border: 1px dashed #F59E0B;
+  border-left: 3.5px solid #D97706;
+  border-radius: 7px;
+  padding: 8px 11px;
+}
+
+.pk-utt-warning-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #B45309;
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+}
+
+.pk-utt-warning-quote {
+  font-size: 12px;
+  font-style: italic;
+  color: #92400E;
+  margin-top: 2px;
+}
+
+/* ICD-10 chips */
+.pk-icd-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pk-icd-blue-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background-color: #E0E7FF;
+  color: #3730A3;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* Mục V: 2 card đặc thù chuyên khoa viền trái cam đậm */
+.pk-specialty-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid #D97706;
+  border-radius: 11px;
+  padding: 15px 16px;
+  background-color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pk-specialty-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: -4px;
+}
+
+/* Bước 3: Kê đơn & Rà soát */
+.pk-patient-context-card {
+  background-color: #F8FAFC;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 22px;
+  margin-bottom: 16px;
+}
+
+.pk-ctx-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pk-chip-allergy-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background-color: #FEF3C7;
+  border: 1px solid #FCD34D;
+  color: #B45309;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.pk-chip-med-gray {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background-color: #E2E8F0;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pk-rx-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-rx-table-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pk-rx-row {
+  display: grid;
+  grid-template-columns: 32px 1.6fr 1.3fr 1fr 0.8fr 0.9fr 34px;
+  gap: 10px;
+  align-items: end;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pk-rx-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.pk-rx-num-circle {
+  width: 30px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pk-rx-num-circle span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background-color: #EAF3F1;
+  color: #3B736C;
+  font-size: 12.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pk-each-dose-box {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background-color: #F1F5F9;
+  border: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* Card Độ thanh thải creatinin */
+.pk-crcl-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-crcl-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.pk-crcl-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pk-crcl-number {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.pk-crcl-unit {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pk-crcl-tag {
+  background-color: #F1F5F9;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+
+/* Khu vực Cảnh báo Bước 3 */
+.pk-alerts-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.pk-alerts-section-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pk-alerts-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pk-warning-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid #D97706;
+  border-radius: 12px;
+  padding: 16px 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.pk-warning-card.is-resolved {
+  border-left-color: #3B736C;
+}
+
+.pk-warning-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.pk-warning-top-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pk-warning-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pk-warning-status-muted {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pk-warning-body {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  line-height: 1.55;
+  margin-bottom: 5px;
+}
+
+.pk-warning-rec {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  margin-bottom: 12px;
+}
+
+.pk-warning-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.pk-alert-code-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+@media (max-width: 1100px) {
+  .pk-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pk-grid-2x2 {
+    grid-template-columns: 1fr;
+  }
+  .pk-rx-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
